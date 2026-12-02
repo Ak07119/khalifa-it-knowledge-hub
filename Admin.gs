@@ -1,6 +1,0 @@
-function onOpen(){try{SpreadsheetApp.getUi().createMenu('Khalifa Hub').addItem('Install hourly Gmail trigger','installHourlyGmailTrigger').addToUi();}catch(e){}}
-function adminListUsers(token){requireRole_(token,['ADMIN']);return rows_(KH.SHEETS.USERS).map(u=>({email:u.email,name:u.displayName,role:u.role,active:u.active,mustChangePassword:u.mustChangePassword,lastLogin:u.lastLogin}));}
-function adminSetUserActive(token,email,active){const a=requireRole_(token,['ADMIN']);const u=rows_(KH.SHEETS.USERS).find(x=>x.email===email);if(!u)throw new Error('User not found');u.active=!!active;upsertBy_(KH.SHEETS.USERS,'userId',u);audit_(a.email,'USER_STATUS','User',email,{active});return true;}
-function adminListRules(token){requireRole_(token,['ADMIN']);return rows_(KH.SHEETS.RULES);}
-function adminImportHistory(token){requireRole_(token,['ADMIN']);return rows_(KH.SHEETS.HISTORY).slice(-100).reverse();}
-function adminUpdateSetting(token,key,value){const a=requireRole_(token,['ADMIN']);const allowed=['gmailSender'];if(!allowed.includes(key))throw new Error('Setting is fixed by approved project decisions.');setSetting_(key,value);audit_(a.email,'SETTING_UPDATE','Setting',key,{value});return true;}

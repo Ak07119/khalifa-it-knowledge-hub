@@ -1,0 +1,233 @@
+// Edge Function: gmail-intake
+// Scans the owner's Gmail for PDQ report attachments that match the enabled rules
+// (Admin > Automation), archives them to Storage and merges them into the database.
+// Replaces EmailIntake.gs (Apps Script + GmailApp).
+//
+// Required secrets (Supabase > Edge Functions > Secrets):
+//   GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN   (scope: gmail.readonly)
+//   CRON_SECRET   (any long random string; used by the hourly pg_cron call)
+// deno-lint-ignore-file no-explicit-any
+import { createClient } from "jsr:@supabase/supabase-js@2";
+import * as XLSX from "npm:xlsx@0.18.5";
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-secret",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+
+const TIME_BUDGET_MS = 110_000; // stay under the Edge Function wall-clock limit; the next run continues
+const IMPORTABLE = ["csv", "xls", "xlsx"];
+const BATCH = 500;
+
+// ---------------------------------------------------------------- helpers (mirror api.js)
+const ext = (n: string) => String(n || "").split(".").pop()!.toLowerCase();
+const normHeader = (v: unknown) =>
+  String(v == null ? "" : v).trim().replace(/^PowerShell\s*\([^)]*\)\s*/i, "").replace(/\s+/g, " ").toLowerCase();
+function buildMap(map: Record<string, string>) {
+  const o: Record<string, string> = {};
+  Object.keys(map || {}).forEach((k) => (o[normHeader(k)] = map[k]));
+  return o;
+}
+function cellStr(v: unknown): string {
+  if (v === null || v === undefined) return "";
+  if (v instanceof Date) return isNaN(v.getTime()) ? "" : v.toISOString().slice(0, 19);
+  return String(v);
+}
+function parseGrid(bytes: Uint8Array, fileName: string): string[][] {
+  let wb: any;
+  if (ext(fileName) === "csv") {
+    let text = new TextDecoder("utf-8").decode(bytes);
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    wb = XLSX.read(text, { type: "string", raw: true });
+  } else {
+    wb = XLSX.read(bytes, { type: "array", cellDates: true });
+  }
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  if (!ws) return [];
+  return (XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: "", blankrows: true }) as any[][])
+    .map((r) => r.map(cellStr));
+}
+const rowEmpty = (row: string[]) => !row || row.every((v) => v === "" || v == null);
+
+function ruleMatches(r: any, from: string, subject: string, name: string): boolean {
+  if (r.sender && !from.toLowerCase().includes(String(r.sender).toLowerCase())) return false;
+  const s = String(subject || "");
+  if (r.subjectMode === "EXACT" ? s !== r.subjectPattern : !s.toLowerCase().includes(String(r.subjectPattern).toLowerCase())) return false;
+  try { return new RegExp(r.attachmentRegex, "i").test(name); } catch { return false; }
+}
+
+function b64urlToBytes(s: string): Uint8Array {
+  const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+// ---------------------------------------------------------------- Gmail
+async function accessToken(): Promise<string> {
+  const id = Deno.env.get("GMAIL_CLIENT_ID"), secret = Deno.env.get("GMAIL_CLIENT_SECRET"), refresh = Deno.env.get("GMAIL_REFRESH_TOKEN");
+  if (!id || !secret || !refresh) throw new Error("Gmail secrets are not configured (GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET / GMAIL_REFRESH_TOKEN).");
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: id, client_secret: secret, refresh_token: refresh, grant_type: "refresh_token" }),
+  });
+  const j = await res.json();
+  if (!res.ok || !j.access_token) throw new Error("Gmail authorization failed: " + (j.error_description || j.error || res.status));
+  return j.access_token;
+}
+async function gmail(token: string, path: string): Promise<any> {
+  const res = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/" + path, { headers: { Authorization: "Bearer " + token } });
+  if (!res.ok) throw new Error("Gmail API " + res.status + ": " + (await res.text()).slice(0, 200));
+  return res.json();
+}
+function collectAttachments(part: any, out: any[]) {
+  if (!part) return;
+  const disp = (part.headers || []).find((h: any) => h.name.toLowerCase() === "content-disposition")?.value || "";
+  const inlineImage = /^inline/i.test(disp) && String(part.mimeType || "").startsWith("image/");
+  if (part.filename && part.body?.attachmentId && !inlineImage) {
+    out.push({ filename: part.filename, attachmentId: part.body.attachmentId, size: part.body.size || 0 });
+  }
+  (part.parts || []).forEach((p: any) => collectAttachments(p, out));
+}
+
+// ---------------------------------------------------------------- import
+async function importRows(admin: any, rule: any, grid: string[][], source: string, msgId: string) {
+  const family = rule.reportFamily;
+  let added = 0, updated = 0, exceptions = 0, read = 0;
+  const flush = async (rows: any[]) => {
+    if (!rows.length) return;
+    const { data, error } = await admin.rpc("kh_import_batch", { p_family: family, p_rows: rows, p_source: source, p_msg: msgId });
+    if (error) throw new Error(error.message);
+    added += Number(data.added || 0); updated += Number(data.updated || 0); exceptions += Number(data.exceptions || 0);
+  };
+  let map: Record<string, string> = {};
+  try { map = buildMap(JSON.parse(rule.columnMapJson || "{}")); } catch { throw new Error("Rule column map is not valid JSON."); }
+
+  let rows: any[] = [];
+  if (family === "APPLICATIONS_GROUPED") {
+    let group = "";
+    for (const row of grid) {
+      if (rowEmpty(row)) continue;
+      const first = String(row[0] || "").trim();
+      if (normHeader(first) === "name") continue;
+      if (first && row.slice(1).every((v) => v === "" || v == null)) { group = first; continue; }
+      if (!first) continue;
+      read++;
+      rows.push({ computerName: group, name: first, version: row[1] || "", scanDate: row[2] || "" });
+      if (rows.length >= 1000) { await flush(rows); rows = []; }
+    }
+  } else {
+    const hr = Math.max(1, Number(rule.headerRow || 1));
+    const heads = (grid[hr - 1] || []).map((x) => String(x || "").trim());
+    for (let i = hr; i < grid.length; i++) {
+      const row = grid[i];
+      if (rowEmpty(row)) continue;
+      read++;
+      const o: Record<string, string> = {};
+      heads.forEach((h, c) => { const d = map[normHeader(h)]; if (d) o[d] = row[c] == null ? "" : row[c]; });
+      rows.push(o);
+      if (rows.length >= BATCH) { await flush(rows); rows = []; }
+    }
+  }
+  await flush(rows);
+  return { read, merged: added + updated, exceptions };
+}
+
+// ---------------------------------------------------------------- main
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  const started = Date.now();
+  try {
+    const url = Deno.env.get("SUPABASE_URL")!;
+    const anon = Deno.env.get("SUPABASE_ANON_KEY")!;
+    const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const admin = createClient(url, service, { auth: { persistSession: false } });
+
+    // auth: hourly cron (shared secret) OR an active ADMIN's session
+    const cronSecret = Deno.env.get("CRON_SECRET");
+    const cronOk = !!cronSecret && req.headers.get("x-cron-secret") === cronSecret;
+    if (!cronOk) {
+      const userClient = createClient(url, anon, { global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } } });
+      const { data: { user } } = await userClient.auth.getUser();
+      if (!user) return json({ error: "Unauthorized" }, 401);
+      const { data: prof } = await admin.from("profiles").select("role,active,mustChangePassword").eq("id", user.id).maybeSingle();
+      if (!prof || !prof.active || prof.mustChangePassword || prof.role !== "ADMIN") return json({ error: "Insufficient permissions." }, 403);
+    }
+
+    const { data: rules, error: rulesErr } = await admin.from("pdq_rules").select("*").eq("enabled", true);
+    if (rulesErr) throw new Error(rulesErr.message);
+    const summary = { scannedThreads: 0, matchedAttachments: 0, processed: 0, skipped: 0, errors: 0, remaining: 0, message: "" };
+    if (!rules || !rules.length) return json({ ...summary, message: "No enabled email rules." });
+
+    const token = await accessToken();
+    const list = await gmail(token, "messages?" + new URLSearchParams({ q: "newer_than:45d has:attachment", maxResults: "100" }));
+    const ids: string[] = (list.messages || []).map((m: any) => m.id);
+    summary.scannedThreads = ids.length;
+
+    const { data: done } = ids.length
+      ? await admin.from("processed_emails").select("messageId,attachmentKey").in("messageId", ids)
+      : { data: [] as any[] };
+    const processed = new Set((done || []).map((r: any) => r.messageId + "|" + r.attachmentKey));
+
+    for (const id of ids) {
+      if (Date.now() - started > TIME_BUDGET_MS) { summary.remaining++; continue; }
+      const msg = await gmail(token, `messages/${id}?format=full`);
+      const hdr = (n: string) => (msg.payload?.headers || []).find((h: any) => h.name.toLowerCase() === n)?.value || "";
+      const from = hdr("from"), subject = hdr("subject");
+      const atts: any[] = [];
+      collectAttachments(msg.payload, atts);
+
+      for (const att of atts) {
+        const key = att.filename + "|" + att.size;
+        if (processed.has(id + "|" + key)) { summary.skipped++; continue; }
+        const rule = rules.find((r: any) => ruleMatches(r, from, subject, att.filename));
+        if (!rule) { summary.skipped++; continue; }
+        if (Date.now() - started > TIME_BUDGET_MS) { summary.remaining++; continue; }
+        summary.matchedAttachments++;
+
+        let status = "ARCHIVED_ONLY", read = 0, merged = 0, exceptions = 0, storagePath = "";
+        try {
+          const a = await gmail(token, `messages/${id}/attachments/${att.attachmentId}`);
+          const bytes = b64urlToBytes(a.data);
+          const stamp = new Date(Number(msg.internalDate || Date.now())).toISOString().replace(/[-:]/g, "").replace("T", "_").slice(0, 15);
+          storagePath = `email/${stamp}_${id}_${att.filename.replace(/[^\w.\-]+/g, "_")}`;
+          const up = await admin.storage.from("pdq-archive").upload(storagePath, bytes, { upsert: true });
+          if (up.error) throw new Error("Archive upload failed: " + up.error.message);
+
+          if (rule.reportFamily !== "ARCHIVE_ONLY" && IMPORTABLE.includes(ext(att.filename))) {
+            const grid = parseGrid(bytes, att.filename);
+            const r = await importRows(admin, rule, grid, att.filename, id);
+            read = r.read; merged = r.merged; exceptions = r.exceptions;
+            status = exceptions ? "IMPORTED_WITH_EXCEPTIONS" : "IMPORTED";
+          }
+          await admin.from("processed_emails").upsert({ messageId: id, attachmentKey: key, status, ruleId: rule.ruleId, attachmentName: att.filename });
+          await admin.from("import_history").insert({
+            importId: crypto.randomUUID(), messageId: id, attachmentName: att.filename, reportFamily: rule.reportFamily,
+            ruleId: rule.ruleId, status, rowsRead: read, rowsMerged: merged, exceptions, storagePath,
+          });
+          await admin.rpc("kh_audit", { p_action: "PDQ_ATTACHMENT_PROCESSED", p_type: "Attachment", p_id: att.filename,
+            p_details: { status, ruleId: rule.ruleId, merged, exceptions } });
+          summary.processed++;
+          processed.add(id + "|" + key);
+        } catch (e) {
+          summary.errors++;
+          const reason = String((e as Error)?.message ?? e);
+          await admin.from("import_exceptions").insert({ messageId: id, attachmentName: att.filename, reportFamily: rule.reportFamily, reason });
+          await admin.from("processed_emails").upsert({ messageId: id, attachmentKey: key, status: "ERROR", ruleId: rule.ruleId, attachmentName: att.filename });
+          await admin.from("import_history").insert({
+            importId: crypto.randomUUID(), messageId: id, attachmentName: att.filename, reportFamily: rule.reportFamily,
+            ruleId: rule.ruleId, status: "ERROR", rowsRead: 0, rowsMerged: 0, exceptions: 1, storagePath,
+          });
+        }
+      }
+    }
+    if (summary.remaining) summary.message = "Time budget reached; the remaining attachments will be picked up on the next run.";
+    return json(summary);
+  } catch (e) {
+    return json({ error: String((e as Error)?.message ?? e) }, 500);
+  }
+});

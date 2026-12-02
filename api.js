@@ -1,0 +1,665 @@
+/* Khalifa IT Knowledge Hub — browser API layer backed by Supabase.
+ * Replaces the old Apps Script `apiDispatch`. The UI keeps calling
+ * runApi('apiXxx', token, ...) and gets the same return shapes as before.
+ * The `token` argument is ignored: the Supabase session is the credential,
+ * and every permission is enforced server-side by Row Level Security. */
+(function () {
+  'use strict';
+
+  const cfg = window.KH_CONFIG || {};
+  const NAME = 'Khalifa IT Knowledge Hub';
+  const SUBTITLE = 'Information Technology Knowledge & Solutions Portal';
+  const DEFAULT_SENDER = 'ahmed.khalifa@xceedcc.com';
+  const IDLE_MIN = Number(cfg.IDLE_MINUTES) || 15;
+  const ALL = ['ADMIN', 'CONTRIBUTOR', 'VIEWER'];
+  const FAMILIES = ['ARCHIVE_ONLY', 'MASTER', 'APPLICATIONS_GROUPED', 'BITLOCKER', 'DISK', 'DISK_HEALTH', 'WINDOWS_KEY', 'DRIVE_SPACE'];
+
+  const configured = cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY &&
+    !/YOUR-PROJECT-REF|YOUR-ANON/.test(cfg.SUPABASE_URL + cfg.SUPABASE_ANON_KEY);
+  if (!configured || !window.supabase) {
+    window.runApi = async function () {
+      throw new Error(configured ? 'Supabase library failed to load.' : 'Supabase is not configured. Edit config.js with your project URL and anon key.');
+    };
+    return;
+  }
+
+  const sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
+    auth: { persistSession: true, autoRefreshToken: true, storage: window.sessionStorage }
+  });
+
+  // ---------------------------------------------------------------- helpers
+  const fail = (e, fallback) => { throw new Error((e && e.message) || fallback || 'Server request failed'); };
+  async function q(builder) { const r = await builder; if (r.error) fail(r.error); return r.data; }
+  async function fetchAll(build) {
+    const out = [];
+    for (let from = 0; ; from += 1000) {
+      const rows = await q(build().range(from, from + 999));
+      out.push(...rows);
+      if (rows.length < 1000) break;
+    }
+    return out;
+  }
+  function blobToBase64(blob) {
+    return new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(String(r.result).split(',')[1] || '');
+      r.onerror = () => rej(new Error('Could not read file.'));
+      r.readAsDataURL(blob);
+    });
+  }
+  function b64ToBytes(b64) {
+    const bin = atob(b64 || '');
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+    const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16);
+  }));
+  const nowIso = () => new Date().toISOString();
+  const ext = n => String(n || '').split('.').pop().toLowerCase();
+
+  async function invokeFn(name, body) {
+    const { data, error } = await sb.functions.invoke(name, { body });
+    if (error) {
+      let msg = error.message;
+      try { if (error.context && error.context.json) { const j = await error.context.json(); if (j && j.error) msg = j.error; } } catch (e) { /* ignore */ }
+      throw new Error(msg || 'Function call failed');
+    }
+    if (data && data.error) throw new Error(data.error);
+    return data;
+  }
+
+  // ---------------------------------------------------------------- session / profile
+  let cached = null;
+  async function me(force) {
+    if (cached && !force) return cached;
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session) throw new Error('Session expired. Please sign in again.');
+    const { data, error } = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
+    if (error) fail(error);
+    if (!data || !data.active) throw new Error('Account disabled.');
+    cached = data;
+    return data;
+  }
+  async function need(roles) {
+    const u = await me();
+    if (u.mustChangePassword) throw new Error('You must change your temporary password first.');
+    if (roles.indexOf(u.role) < 0) throw new Error('Insufficient permissions.');
+    return u;
+  }
+  function profileSafe(u) {
+    return {
+      email: u.email, displayName: u.displayName, role: u.role,
+      mustChangePassword: !!u.mustChangePassword,
+      jobTitle: u.jobTitle || 'IT Support Senior Supervisor',
+      department: u.department || 'Xceed Contact Center',
+      aboutMe: u.aboutMe || '', photoUrl: u.photoUrl || '',
+      language: u.language || 'en', hasPhoto: !!u.photoPath
+    };
+  }
+  async function audit(action, type, id, details) {
+    try { await sb.rpc('kh_audit', { p_action: action, p_type: type, p_id: String(id || ''), p_details: details || {} }); } catch (e) { /* best effort */ }
+  }
+
+  // idle sign-out (client side, in addition to the Supabase token lifetime)
+  let idleTimer = null, loggedIn = false, lastArm = 0;
+  function armIdle() {
+    clearTimeout(idleTimer);
+    lastArm = Date.now();
+    idleTimer = setTimeout(() => {
+      if (!loggedIn) return;
+      if (typeof window.toast === 'function') window.toast('Signed out after ' + IDLE_MIN + ' minutes of inactivity.');
+      if (typeof window.logoutNow === 'function') window.logoutNow();
+    }, IDLE_MIN * 60000);
+  }
+  ['click', 'keydown', 'touchstart', 'mousemove'].forEach(ev =>
+    window.addEventListener(ev, () => { if (loggedIn && Date.now() - lastArm > 5000) armIdle(); }, { passive: true }));
+
+  // ---------------------------------------------------------------- auth
+  async function apiLogin(email, password) {
+    const e = String(email || '').trim().toLowerCase();
+    const { error } = await sb.auth.signInWithPassword({ email: e, password: String(password || '') });
+    if (error) throw new Error('Invalid username or password.');
+    cached = null;
+    let u;
+    try { u = await me(true); } catch (err) {
+      await sb.auth.signOut();
+      throw new Error(err.message === 'Account disabled.' ? 'Account disabled.' : 'Invalid username or password.');
+    }
+    try { await sb.rpc('kh_login_done'); } catch (x) { /* ignore */ }
+    loggedIn = true; armIdle();
+    return { token: 'supabase-session', profile: profileSafe(u), idleMinutes: IDLE_MIN };
+  }
+  async function apiLogout() {
+    try { await audit('LOGOUT', 'Session', '', {}); } catch (e) { /* ignore */ }
+    loggedIn = false; clearTimeout(idleTimer); cached = null;
+    try { await sb.auth.signOut(); } catch (e) { /* ignore */ }
+    return true;
+  }
+  async function apiChangePassword(token, oldPass, newPass) {
+    const u = await me(true);
+    if (!newPass || String(newPass).length < 14) throw new Error('Password must be at least 14 characters.');
+    const { error: e1 } = await sb.auth.signInWithPassword({ email: u.email, password: String(oldPass || '') });
+    if (e1) throw new Error('Current password is incorrect.');
+    const { error: e2 } = await sb.auth.updateUser({ password: String(newPass) });
+    if (e2) throw new Error(e2.message || 'Could not change password.');
+    cached = null;
+    await me(true);
+    await audit('PASSWORD_CHANGE', 'User', u.id, {});
+    return true;
+  }
+
+  // ---------------------------------------------------------------- settings / branding
+  async function publicSettings() {
+    const rows = await q(sb.from('settings').select('key,value').in('key', ['portalTitle', 'portalSubtitle', 'portalLogoPath', 'themeAccent']));
+    return Object.fromEntries(rows.map(r => [r.key, r.value]));
+  }
+  async function allSettings() {
+    const rows = await q(sb.from('settings').select('key,value'));
+    return Object.fromEntries(rows.map(r => [r.key, r.value]));
+  }
+  async function setSetting(key, value) {
+    await q(sb.from('settings').upsert({ key, value: String(value), updatedAt: nowIso() }));
+  }
+  async function apiGetLogo() {
+    const s = await publicSettings();
+    if (!s.portalLogoPath) return null;
+    const url = sb.storage.from('branding').getPublicUrl(s.portalLogoPath).data.publicUrl;
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return { mimeType: blob.type || 'image/png', base64: await blobToBase64(blob) };
+  }
+  async function apiSaveLogo(token, b64, mime, name) {
+    await need(['ADMIN']);
+    if (!/^image\/(png|jpeg|webp)$/.test(mime)) throw new Error('Use PNG, JPEG or WebP.');
+    const bytes = b64ToBytes(b64);
+    if (bytes.length > 2 * 1024 * 1024) throw new Error('Logo must be 2 MB or smaller.');
+    const old = (await publicSettings()).portalLogoPath;
+    const path = 'logo-' + Date.now();
+    const up = await sb.storage.from('branding').upload(path, new Blob([bytes], { type: mime }), { contentType: mime, upsert: true });
+    if (up.error) fail(up.error);
+    await setSetting('portalLogoPath', path);
+    if (old) { try { await sb.storage.from('branding').remove([old]); } catch (e) { /* ignore */ } }
+    await audit('LOGO_UPDATE', 'Settings', 'portalLogo', {});
+    return true;
+  }
+  async function apiSaveBranding(token, data) {
+    await need(['ADMIN']);
+    for (const k of ['portalTitle', 'portalSubtitle', 'logoData', 'themeAccent']) {
+      if (data && data[k] !== undefined) await setSetting(k, data[k]);
+    }
+    await audit('BRANDING_UPDATE', 'Settings', 'branding', {});
+    return true;
+  }
+  async function apiGetSettings() {
+    await need(['ADMIN']);
+    const s = await allSettings();
+    return {
+      portalTitle: s.portalTitle || NAME + ' V2.0',
+      portalSubtitle: s.portalSubtitle || SUBTITLE,
+      themeAccent: s.themeAccent || '#00d9ff',
+      gmailSender: s.gmailSender || DEFAULT_SENDER,
+      sessionIdleMinutes: IDLE_MIN,
+      gmailScanMinutes: 60
+    };
+  }
+
+  // ---------------------------------------------------------------- dashboard
+  const ZERO_STATS = { devices: 0, content: 0, public: 0, private: 0, users: 0, imports: 0, apps: 0, disks: 0 };
+  const CONTENT_SELECT = '*, stored_files(fileId)';
+  function publicContent(c) {
+    const f = (c.stored_files && c.stored_files[0]) || null;
+    return {
+      contentId: c.contentId, title: c.title, category: c.category, summary: c.summary,
+      body: c.body || '', visibility: c.visibility || 'PRIVATE', createdAt: c.createdAt,
+      fileId: f ? f.fileId : ''
+    };
+  }
+  async function apiPublicHome() {
+    const [rows, s] = await Promise.all([
+      q(sb.from('knowledge_content').select(CONTENT_SELECT).eq('status', 'ACTIVE').eq('visibility', 'PUBLIC')
+        .order('createdAt', { ascending: false }).limit(8)),
+      publicSettings()
+    ]);
+    const content = rows.map(publicContent);
+    return { name: s.portalTitle || NAME, subtitle: s.portalSubtitle || SUBTITLE, content, stats: { articles: content.length } };
+  }
+  async function apiPublicListContent() {
+    const rows = await q(sb.from('knowledge_content').select(CONTENT_SELECT).eq('status', 'ACTIVE').eq('visibility', 'PUBLIC')
+      .order('createdAt', { ascending: false }));
+    return rows.map(publicContent);
+  }
+  async function apiBootstrap() {
+    const u = await me(true);
+    if (u.mustChangePassword) {
+      return { profile: profileSafe(u), stats: ZERO_STATS, recentImports: [], recentContent: [],
+        system: { gmailRules: 0, sessionMinutes: IDLE_MIN, scanMinutes: 60 } };
+    }
+    const [stats, recentImports, recentContent] = await Promise.all([
+      q(sb.rpc('kh_stats')),
+      q(sb.from('import_history').select('*').order('processedAt', { ascending: false }).limit(6)),
+      q(sb.from('knowledge_content').select(CONTENT_SELECT).eq('status', 'ACTIVE').order('createdAt', { ascending: false }).limit(6))
+    ]);
+    return {
+      profile: profileSafe(u),
+      stats: { devices: stats.devices, content: stats.content, public: stats.public, private: stats.private,
+        users: stats.users, imports: stats.imports, apps: stats.apps, disks: stats.disks },
+      recentImports,
+      recentContent: recentContent.map(publicContent),
+      system: { gmailRules: stats.gmailRules || 0, sessionMinutes: IDLE_MIN, scanMinutes: 60 }
+    };
+  }
+  async function apiAdminStats() { return (await apiBootstrap()).stats; }
+
+  // ---------------------------------------------------------------- content + files
+  async function apiListContent() {
+    await need(ALL);
+    const rows = await q(sb.from('knowledge_content').select(CONTENT_SELECT).eq('status', 'ACTIVE').order('createdAt', { ascending: false }));
+    return rows.map(publicContent);
+  }
+  async function apiCreateContent(token, data) {
+    const u = await need(['ADMIN', 'CONTRIBUTOR']);
+    if (!data || !String(data.title || '').trim()) throw new Error('Title is required.');
+    const vis = data.visibility === 'PUBLIC' && u.role === 'ADMIN' ? 'PUBLIC' : 'PRIVATE';
+    let bytes = null;
+    if (data.fileBase64) {
+      bytes = b64ToBytes(data.fileBase64);
+      if (bytes.length > 5 * 1024 * 1024) throw new Error('Attachment exceeds 5 MB.');
+    }
+    const id = uuid();
+    await q(sb.from('knowledge_content').insert({
+      contentId: id, title: String(data.title).slice(0, 180), category: data.category || 'General',
+      summary: data.summary || '', body: data.body || '', visibility: vis,
+      fileName: data.fileName || '', mimeType: data.mimeType || '', createdBy: u.email
+    }));
+    if (bytes) {
+      const fileId = uuid();
+      const mime = data.mimeType || 'application/octet-stream';
+      const up = await sb.storage.from('content-files').upload(fileId, new Blob([bytes], { type: mime }), { contentType: mime });
+      if (up.error) {
+        await sb.from('knowledge_content').update({ status: 'DELETED' }).eq('contentId', id);
+        fail(up.error, 'Attachment upload failed.');
+      }
+      await q(sb.from('stored_files').insert({
+        fileId, contentId: id, storagePath: fileId, fileName: data.fileName || 'attachment', mimeType: mime, uploadedBy: u.email
+      }));
+    }
+    await audit('CONTENT_CREATE', 'KnowledgeContent', id, { visibility: vis });
+    return { contentId: id, visibility: vis };
+  }
+  async function apiUpdateContent(token, id, data) {
+    const u = await need(['ADMIN', 'CONTRIBUTOR']);
+    data = data || {};
+    const patch = { summary: data.summary || '', body: data.body || '', updatedAt: nowIso() };
+    if (data.title) patch.title = String(data.title).slice(0, 180);
+    if (data.category) patch.category = data.category;
+    if (u.role === 'ADMIN' && (data.visibility === 'PUBLIC' || data.visibility === 'PRIVATE')) patch.visibility = data.visibility;
+    const rows = await q(sb.from('knowledge_content').update(patch).eq('contentId', id).eq('status', 'ACTIVE').select('contentId'));
+    if (!rows.length) throw new Error('Content not found, or you can edit only your own content.');
+    await audit('CONTENT_UPDATE', 'KnowledgeContent', id, {});
+    return true;
+  }
+  async function apiDeleteContent(token, id) {
+    await need(['ADMIN', 'CONTRIBUTOR']);
+    const rows = await q(sb.from('knowledge_content').update({ status: 'DELETED', updatedAt: nowIso() }).eq('contentId', id).eq('status', 'ACTIVE').select('contentId'));
+    if (!rows.length) throw new Error('Content not found, or you can delete only your own content.');
+    await audit('CONTENT_DELETE', 'KnowledgeContent', id, {});
+    return true;
+  }
+  async function apiSetContentVisibility(token, id, visibility) {
+    await need(['ADMIN']);
+    if (visibility !== 'PUBLIC' && visibility !== 'PRIVATE') throw new Error('Invalid visibility');
+    const rows = await q(sb.from('knowledge_content').update({ visibility, updatedAt: nowIso() }).eq('contentId', id).select('contentId'));
+    if (!rows.length) throw new Error('Content not found');
+    await audit('VISIBILITY_CHANGE', 'KnowledgeContent', id, { visibility });
+    return true;
+  }
+  async function apiGetFile(token, fileId) {
+    const f = await q(sb.from('stored_files').select('*, knowledge_content(visibility,status)').eq('fileId', fileId).maybeSingle());
+    if (!f || !f.knowledge_content || f.knowledge_content.status !== 'ACTIVE') throw new Error('File not found');
+    const dl = await sb.storage.from('content-files').download(f.storagePath);
+    if (dl.error) throw new Error(f.knowledge_content.visibility === 'PUBLIC' ? 'File unavailable' : 'Authentication required');
+    if (f.knowledge_content.visibility !== 'PUBLIC') await audit('PRIVATE_FILE_VIEW', 'File', fileId, { contentId: f.contentId });
+    return { name: f.fileName, mimeType: f.mimeType || dl.data.type, base64: await blobToBase64(dl.data) };
+  }
+
+  // ---------------------------------------------------------------- inventory
+  async function apiListDevices(token, text) {
+    await need(ALL);
+    let query = sb.from('devices').select('*').order('computerName').limit(250);
+    const s = String(text || '').replace(/[,()*%\\"]/g, ' ').trim();
+    if (s) {
+      const p = '*' + s + '*';
+      query = query.or(['serialNumber', 'computerName', 'model', 'currentUser', 'ipAddress'].map(c => c + '.ilike.' + p).join(','));
+    }
+    return q(query);
+  }
+  async function apiGetDevice(token, serial) {
+    const u = await need(ALL);
+    const device = await q(sb.from('devices').select('*').eq('serialNumber', serial).maybeSingle());
+    if (!device) throw new Error('Device not found');
+    const isAdmin = u.role === 'ADMIN';
+    const [disks, apps, bitlocker, driveSpace, windows] = await Promise.all([
+      q(sb.from('disks').select('*').eq('serialNumber', serial)),
+      fetchAll(() => sb.from('software').select('*').eq('serialNumber', serial).order('name')),
+      isAdmin ? q(sb.from('bitlocker').select('*').eq('serialNumber', serial)) : Promise.resolve([]),
+      q(sb.from('drive_space').select('*').eq('serialNumber', serial)),
+      q(sb.from('windows_details').select('*').eq('serialNumber', serial))
+    ]);
+    await audit('DEVICE_PROFILE_VIEW', 'Computer', serial, {});
+    if (bitlocker.length) await audit('BITLOCKER_DATA_VIEW', 'Computer', serial, { records: bitlocker.length });
+    return { device, disks, apps, bitlocker, bitlockerRestricted: !isAdmin, driveSpace, windows };
+  }
+  async function apiGetBitLocker(token, serial) {
+    await need(['ADMIN']);
+    const rows = await q(sb.from('bitlocker').select('*').eq('serialNumber', serial));
+    await audit('BITLOCKER_DATA_VIEW', 'Computer', serial, { records: rows.length });
+    return rows;
+  }
+
+  // ---------------------------------------------------------------- users
+  async function apiAdminUsers() {
+    await need(['ADMIN']);
+    const rows = await q(sb.from('profiles').select('*').order('displayName'));
+    return rows.map(u => ({ email: u.email, displayName: u.displayName, role: u.role, active: !!u.active,
+      lastLogin: u.lastLogin || '', mustChangePassword: !!u.mustChangePassword }));
+  }
+  async function apiAdminAddUser(token, email, name, role, password) {
+    await need(['ADMIN']);
+    const e = String(email || '').trim().toLowerCase();
+    if (!e || !/@/.test(e)) throw new Error('Valid email is required.');
+    if (['ADMIN', 'CONTRIBUTOR', 'VIEWER'].indexOf(role) < 0) throw new Error('Invalid role');
+    if (!password || String(password).length < 14) throw new Error('Password must be at least 14 characters.');
+    await invokeFn('admin-users', { action: 'create', email: e, name: String(name || e).trim(), role, password: String(password) });
+    await audit('USER_CREATE', 'User', e, { role });
+    return true;
+  }
+  async function apiAdminSetUserActive(token, email, active) {
+    await need(['ADMIN']);
+    await q(sb.rpc('kh_admin_set_user_active', { p_email: email, p_active: !!active }));
+    return true;
+  }
+
+  // ---------------------------------------------------------------- PDQ rules / history / audit
+  async function apiAdminRules() {
+    await need(['ADMIN']);
+    return q(sb.from('pdq_rules').select('*').order('createdAt'));
+  }
+  async function apiAdminHistory() {
+    await need(['ADMIN']);
+    return q(sb.from('import_history').select('*').order('processedAt', { ascending: false }).limit(200));
+  }
+  async function apiAdminAudit() {
+    await need(['ADMIN']);
+    return q(sb.from('audit_log').select('*').order('timestamp', { ascending: false }).limit(200));
+  }
+  function validateRule(r) {
+    if (!r || !String(r.name || '').trim() || !String(r.subjectPattern || '').trim() || !String(r.attachmentRegex || '').trim()) {
+      throw new Error('Rule name, subject and attachment pattern are required.');
+    }
+    try { new RegExp(r.attachmentRegex, 'i'); } catch (e) { throw new Error('Invalid attachment filename regular expression.'); }
+    if (FAMILIES.indexOf(r.reportFamily || 'ARCHIVE_ONLY') < 0) throw new Error('Invalid report family.');
+    try { JSON.parse(r.columnMapJson || '{}'); } catch (e) { throw new Error('Column map must be valid JSON.'); }
+  }
+  async function apiAddRule(token, r) {
+    await need(['ADMIN']);
+    validateRule(r);
+    const s = await allSettings();
+    const row = await q(sb.from('pdq_rules').insert({
+      name: String(r.name).trim().slice(0, 120), enabled: r.enabled !== false,
+      sender: r.sender || s.gmailSender || DEFAULT_SENDER,
+      subjectMode: r.subjectMode === 'EXACT' ? 'EXACT' : 'CONTAINS',
+      subjectPattern: String(r.subjectPattern).trim(), attachmentRegex: String(r.attachmentRegex).trim(),
+      reportFamily: r.reportFamily || 'ARCHIVE_ONLY', headerRow: Math.max(1, Number(r.headerRow || 1)),
+      serialColumn: r.serialColumn || 'Serial', columnMapJson: r.columnMapJson || '{}',
+      groupHeaderMode: r.groupHeaderMode || '', notes: r.notes || ''
+    }).select('ruleId').single());
+    await audit('PDQ_RULE_CREATE', 'PDQRule', row.ruleId, {});
+    return row.ruleId;
+  }
+  async function apiToggleRule(token, id, enabled) {
+    await need(['ADMIN']);
+    const rows = await q(sb.from('pdq_rules').update({ enabled: !!enabled, updatedAt: nowIso() }).eq('ruleId', id).select('ruleId'));
+    if (!rows.length) throw new Error('Rule not found');
+    await audit('PDQ_RULE_TOGGLE', 'PDQRule', id, { enabled: !!enabled });
+    return true;
+  }
+  async function apiUpdateRule(token, id, r) {
+    await need(['ADMIN']);
+    validateRule(r);
+    if (FAMILIES.indexOf(r.reportFamily) < 0) throw new Error('Invalid report family.');
+    const rows = await q(sb.from('pdq_rules').update({
+      name: String(r.name).trim().slice(0, 120), sender: String(r.sender || '').trim(),
+      subjectMode: r.subjectMode === 'EXACT' ? 'EXACT' : 'CONTAINS',
+      subjectPattern: String(r.subjectPattern).trim(), attachmentRegex: String(r.attachmentRegex).trim(),
+      reportFamily: r.reportFamily, headerRow: Math.max(1, Number(r.headerRow) || 1),
+      columnMapJson: String(r.columnMapJson || '{}'), updatedAt: nowIso()
+    }).eq('ruleId', id).select('ruleId'));
+    if (!rows.length) throw new Error('Rule not found.');
+    await audit('PDQ_RULE_UPDATE', 'PDQRule', id, { reportFamily: r.reportFamily });
+    return true;
+  }
+  async function apiDeleteRule(token, id) {
+    await need(['ADMIN']);
+    const rows = await q(sb.from('pdq_rules').delete().eq('ruleId', id).select('ruleId,name'));
+    if (!rows.length) throw new Error('Rule not found.');
+    await audit('PDQ_RULE_DELETE', 'PDQRule', id, { name: rows[0].name });
+    return true;
+  }
+  async function apiRunEmailScan() {
+    await need(['ADMIN']);
+    const res = await invokeFn('gmail-intake', { manual: true });
+    return res || { scannedThreads: 0, matchedAttachments: 0, processed: 0, skipped: 0, errors: 0 };
+  }
+
+  // ---------------------------------------------------------------- my profile
+  async function apiSaveProfile(token, data) {
+    const u = await me();
+    const patch = {};
+    ['displayName', 'jobTitle', 'department', 'aboutMe', 'photoUrl', 'language'].forEach(k => {
+      if (data && data[k] !== undefined) patch[k] = String(data[k]).slice(0, k === 'aboutMe' ? 3000 : 500);
+    });
+    const row = await q(sb.from('profiles').update(patch).eq('id', u.id).select('*').single());
+    cached = row;
+    await audit('PROFILE_UPDATE', 'User', u.id, {});
+    return profileSafe(row);
+  }
+  async function apiUploadProfilePhoto(token, b64, mime) {
+    const u = await me();
+    if (!/^image\/(png|jpeg|webp)$/.test(mime)) throw new Error('Only PNG, JPEG or WebP images are allowed.');
+    const bytes = b64ToBytes(b64);
+    if (bytes.length > 2 * 1024 * 1024) throw new Error('Image exceeds 2 MB.');
+    const path = u.id + '/photo';
+    const up = await sb.storage.from('avatars').upload(path, new Blob([bytes], { type: mime }), { contentType: mime, upsert: true });
+    if (up.error) fail(up.error);
+    const row = await q(sb.from('profiles').update({ photoPath: path, photoUrl: '' }).eq('id', u.id).select('*').single());
+    cached = row;
+    await audit('PROFILE_PHOTO_UPLOAD', 'User', u.id, {});
+    return profileSafe(row);
+  }
+  async function apiGetProfilePhoto() {
+    const u = await me();
+    if (!u.photoPath) return null;
+    const dl = await sb.storage.from('avatars').download(u.photoPath);
+    if (dl.error) return null;
+    return { mimeType: dl.data.type || 'image/png', base64: await blobToBase64(dl.data) };
+  }
+
+  // ---------------------------------------------------------------- manual import (runs in the browser)
+  let xlsxPromise = null;
+  function loadXlsx() {
+    if (window.XLSX) return Promise.resolve();
+    if (!xlsxPromise) {
+      xlsxPromise = new Promise((res, rej) => {
+        const s = document.createElement('script');
+        s.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+        s.onload = () => res();
+        s.onerror = () => { xlsxPromise = null; rej(new Error('Could not load the spreadsheet parser. Check your internet connection.')); };
+        document.head.appendChild(s);
+      });
+    }
+    return xlsxPromise;
+  }
+  function cellStr(v) {
+    if (v === null || v === undefined) return '';
+    if (v instanceof Date) return isNaN(v.getTime()) ? '' : v.toISOString().slice(0, 19);
+    return String(v);
+  }
+  async function parseGrid(bytes, fileName) {
+    await loadXlsx();
+    const e = ext(fileName);
+    let wb;
+    if (e === 'csv') {
+      let text = new TextDecoder('utf-8').decode(bytes);
+      if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+      wb = window.XLSX.read(text, { type: 'string', raw: true });
+    } else {
+      wb = window.XLSX.read(bytes, { type: 'array', cellDates: true });
+    }
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    if (!ws) return [];
+    return window.XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '', blankrows: true }).map(r => r.map(cellStr));
+  }
+  const normHeader = v => String(v == null ? '' : v).trim().replace(/^PowerShell\s*\([^)]*\)\s*/i, '').replace(/\s+/g, ' ').toLowerCase();
+  function buildMap(map) { const o = {}; Object.keys(map || {}).forEach(k => { o[normHeader(k)] = map[k]; }); return o; }
+  function mapRow(heads, row, map) {
+    const o = {};
+    heads.forEach((h, i) => { const d = map[normHeader(h)]; if (d) o[d] = row[i] == null ? '' : row[i]; });
+    return o;
+  }
+  const rowEmpty = row => !row || row.every(v => v === '' || v == null);
+
+  async function apiPreviewManualImport(token, b64, fileName, headerRow) {
+    await need(['ADMIN']);
+    if (['csv', 'xls', 'xlsx'].indexOf(ext(fileName)) < 0) throw new Error('Only CSV, XLS and XLSX are supported for tabular import.');
+    const bytes = b64ToBytes(b64);
+    if (bytes.length > 10 * 1024 * 1024) throw new Error('Import file exceeds 10 MB. Split large reports before importing.');
+    const grid = await parseGrid(bytes, fileName);
+    const idx = Math.max(1, Number(headerRow || 1)) - 1;
+    return { totalRows: Math.max(0, grid.length - idx - 1), headers: (grid[idx] || []).map(String), sample: grid.slice(idx + 1, idx + 6) };
+  }
+
+  const jobs = new Map();
+  function jobSummary(j) {
+    return { jobId: j.jobId, sourceName: j.sourceName, totalDataRows: j.total, nextSourceRow: j.hr + 1 + j.pos,
+      added: j.added, updated: j.updated, exceptions: j.exceptions, status: j.status, processedRows: Math.min(j.total, j.pos) };
+  }
+  async function apiRunManualImport(token, b64, fileName, family, headerRow, columnMapJson) {
+    const u = await need(['ADMIN']);
+    if (FAMILIES.indexOf(family) < 0 || family === 'ARCHIVE_ONLY') throw new Error('Unsupported report family: ' + family);
+    let map;
+    try { map = JSON.parse(columnMapJson || '{}'); } catch (e) { throw new Error('Column mapping is not valid JSON.'); }
+    if (family === 'MASTER' && map['Computer Serial Number'] !== 'serialNumber') {
+      throw new Error('Master mapping must map Computer Serial Number to serialNumber.');
+    }
+    if (['csv', 'xls', 'xlsx'].indexOf(ext(fileName)) < 0) throw new Error('Unsupported report file type.');
+    const bytes = b64ToBytes(b64);
+    if (bytes.length > 10 * 1024 * 1024) throw new Error('Import file exceeds 10 MB.');
+    const grid = await parseGrid(bytes, fileName);
+    const hr = family === 'APPLICATIONS_GROUPED' ? 0 : Math.max(1, Number(headerRow || 1));
+    const job = {
+      jobId: uuid(), sourceName: fileName, family, hr, map: buildMap(map), grid,
+      heads: hr > 0 ? (grid[hr - 1] || []).map(x => String(x || '').trim()) : [],
+      total: Math.max(0, grid.length - hr), pos: 0, group: '', added: 0, updated: 0, exceptions: 0,
+      status: 'RUNNING', owner: u.email, busy: false, storagePath: ''
+    };
+    // best-effort archive of the original file
+    try {
+      const path = 'manual/' + new Date().toISOString().replace(/[:.]/g, '-') + '_' + fileName.replace(/[^\w.\-]+/g, '_');
+      const up = await sb.storage.from('pdq-archive').upload(path, new Blob([bytes]), { upsert: false });
+      if (!up.error) job.storagePath = path;
+    } catch (e) { /* ignore */ }
+    jobs.set(job.jobId, job);
+    await audit('PDQ_IMPORT_STARTED', 'ImportJob', job.jobId, { fileName, family, totalRows: job.total });
+    return jobSummary(job);
+  }
+  async function finishJob(j) {
+    j.status = 'COMPLETED';
+    await q(sb.from('import_history').insert({
+      importId: j.jobId, messageId: 'MANUAL', attachmentName: j.sourceName, reportFamily: j.family, ruleId: 'MANUAL_BATCH',
+      status: j.exceptions ? 'IMPORTED_WITH_EXCEPTIONS' : 'IMPORTED', rowsRead: j.total,
+      rowsMerged: j.added + j.updated, exceptions: j.exceptions, storagePath: j.storagePath
+    }));
+    await audit('PDQ_IMPORT_COMPLETED', 'ImportJob', j.jobId, { family: j.family, added: j.added, updated: j.updated, exceptions: j.exceptions });
+    j.grid = null;
+  }
+  async function apiContinueManualImport(token, jobId) {
+    await need(['ADMIN']);
+    const j = jobs.get(jobId);
+    if (!j) throw new Error('Import job not found. If you reloaded the page, start the import again (it is safe to re-run).');
+    if (j.status !== 'RUNNING') return jobSummary(j);
+    if (j.busy) throw new Error('Another import batch is running. Please wait and retry.');
+    j.busy = true;
+    try {
+      const size = j.family === 'APPLICATIONS_GROUPED' ? 1000 : 400;
+      const start = j.hr + j.pos;
+      const end = Math.min(j.grid.length, start + size);
+      const rows = [];
+      let group = j.group;
+      for (let i = start; i < end; i++) {
+        const row = j.grid[i];
+        if (rowEmpty(row)) continue;
+        if (j.family === 'APPLICATIONS_GROUPED') {
+          const first = String(row[0] || '').trim();
+          if (normHeader(first) === 'name') continue;
+          if (first && row.slice(1).every(v => v === '' || v == null)) { group = first; continue; }
+          if (!first) continue;
+          rows.push({ computerName: group, name: first, version: row[1] || '', scanDate: row[2] || '' });
+        } else {
+          rows.push(mapRow(j.heads, row, j.map));
+        }
+      }
+      if (rows.length) {
+        const r = await q(sb.rpc('kh_import_batch', { p_family: j.family, p_rows: rows, p_source: j.sourceName, p_msg: 'MANUAL' }));
+        j.added += Number(r.added || 0); j.updated += Number(r.updated || 0); j.exceptions += Number(r.exceptions || 0);
+      }
+      j.group = group;
+      j.pos = end - j.hr;
+      if (end >= j.grid.length) await finishJob(j);
+    } finally { j.busy = false; }
+    return jobSummary(j);
+  }
+  async function apiGetActiveManualImport() {
+    const u = await need(['ADMIN']);
+    for (const j of jobs.values()) if (j.owner === u.email && j.status === 'RUNNING') return jobSummary(j);
+    return null;
+  }
+
+  // ---------------------------------------------------------------- dispatcher
+  const API = {
+    apiLogin, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
+    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices,
+    apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminRules, apiAdminHistory,
+    apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiSaveProfile,
+    apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto,
+    apiPreviewManualImport, apiRunManualImport, apiContinueManualImport, apiGetActiveManualImport,
+    apiSaveLogo, apiGetLogo, apiGetBitLocker
+  };
+
+  // Timestamps come back from Postgres as UTC ISO strings; show them like the old
+  // portal did (local time, yyyy-MM-ddTHH:mm:ss).
+  const TS_KEYS = ['processedAt', 'lastLogin', 'createdAt', 'updatedAt', 'timestamp', 'lastUpdated', 'firstSeen', 'changedAt', 'lastSeen'];
+  function localIso(str) {
+    const d = new Date(str);
+    if (isNaN(d.getTime())) return str;
+    const p = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
+  function fmt(x) {
+    if (Array.isArray(x)) return x.map(fmt);
+    if (x && typeof x === 'object') {
+      const o = {};
+      Object.keys(x).forEach(k => { o[k] = (TS_KEYS.indexOf(k) >= 0 && typeof x[k] === 'string') ? localIso(x[k]) : fmt(x[k]); });
+      return o;
+    }
+    return x;
+  }
+
+  window.runApi = async function (fn) {
+    const f = API[fn];
+    if (typeof f !== 'function') throw new Error('Unsupported API operation: ' + fn);
+    return fmt(await f.apply(null, Array.prototype.slice.call(arguments, 1)));
+  };
+})();
