@@ -529,7 +529,7 @@ begin
 
   update kh_stage set
     "computerName" = btrim(coalesce("computerName", '')),
-    "scanDate" = coalesce(nullif(btrim(coalesce("scanDate", '')), ''), now()::text);
+    "scanDate" = coalesce(nullif(btrim(coalesce("scanDate", '')), ''), now()::text) where true;
 
   -- ---------------- MASTER ----------------
   if p_family = 'MASTER' then
