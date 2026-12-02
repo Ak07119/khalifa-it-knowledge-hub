@@ -202,7 +202,7 @@ Deno.serve(async (req: Request) => {
         const key = att.filename + "|" + att.size;
         const rule = rules.find((r: any) => ruleMatches(r, from, subject, att.filename));
         if (!rule) { summary.skipped++; continue; }
-        const group = rule.ruleId + "|" + att.filename.replace(/\d+/g, "#");
+        const group = rule.ruleId + "|" + att.filename.replace(/\.[^.]+$/, "").replace(/\d+/g, "#");
         const snapshot = rule.reportFamily !== "ARCHIVE_ONLY";
         if (processed.has(id + "|" + key)) { if (snapshot) seen.add(group); summary.skipped++; continue; }
         if (snapshot && seen.has(group)) {
