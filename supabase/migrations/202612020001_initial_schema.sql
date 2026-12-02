@@ -205,7 +205,7 @@ create policy "authenticated private disks" on public.disk_inventory for select 
 create policy "authenticated private software" on public.software_inventory for select to authenticated using (public.current_user_role() in ('ADMIN','CONTRIBUTOR','VIEWER'));
 create policy "admin only bitlocker" on public.bitlocker_data for select to authenticated using (public.is_admin());
 create policy "authenticated private drive space" on public.drive_space for select to authenticated using (public.current_user_role() in ('ADMIN','CONTRIBUTOR','VIEWER'));
-create policy "authenticated private windows details" on public.windows_details for select to authenticated using (public.current_user_role() in ('ADMIN','CONTRIBUTOR','VIEWER'));
+create policy "admin only windows product keys" on public.windows_details for select to authenticated using (public.is_admin());
 
 do $$
 declare t text;
