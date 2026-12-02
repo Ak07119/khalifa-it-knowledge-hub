@@ -41,9 +41,9 @@ function parseGrid(bytes: Uint8Array, fileName: string): string[][] {
   if (ext(fileName) === "csv") {
     let text = new TextDecoder("utf-8").decode(bytes);
     if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-    wb = XLSX.read(text, { type: "string", raw: true });
+    wb = XLSX.read(text, { type: "string", raw: true, dense: true });
   } else {
-    wb = XLSX.read(bytes, { type: "array", cellDates: true });
+    wb = XLSX.read(bytes, { type: "array", cellDates: true, dense: true, sheets: 0, cellFormula: false, cellHTML: false, cellNF: false, cellStyles: false, cellText: false });
   }
   const ws = wb.Sheets[wb.SheetNames[0]];
   if (!ws) return [];
@@ -176,7 +176,11 @@ Deno.serve(async (req: Request) => {
     if (!rules || !rules.length) return json({ ...summary, message: "No enabled email rules." });
 
     const token = await accessToken();
-    const list = await gmail(token, "messages?" + new URLSearchParams({ q: "newer_than:45d has:attachment", maxResults: "100" }));
+    const senders = [...new Set(rules.map((r: any) => String(r.sender || "").trim().replace(/[^\w.@+-]/g, "")).filter(Boolean))];
+    const anySender = rules.some((r: any) => !String(r.sender || "").trim());
+    let gq = "newer_than:14d has:attachment";
+    if (!anySender && senders.length) gq += " from:(" + senders.join(" OR ") + ")";
+    const list = await gmail(token, "messages?" + new URLSearchParams({ q: gq, maxResults: "50" }));
     const ids: string[] = (list.messages || []).map((m: any) => m.id);
     summary.scannedThreads = ids.length;
 
@@ -185,6 +189,7 @@ Deno.serve(async (req: Request) => {
       : { data: [] as any[] };
     const processed = new Set((done || []).filter((r: any) => r.status !== "ERROR").map((r: any) => r.messageId + "|" + r.attachmentKey));
 
+    const seen = new Set<string>(); // newest-first: one import per rule+file name (snapshot reports)
     for (const id of ids) {
       if (Date.now() - started > TIME_BUDGET_MS) { summary.remaining++; continue; }
       const msg = await gmail(token, `messages/${id}?format=full`);
@@ -195,9 +200,16 @@ Deno.serve(async (req: Request) => {
 
       for (const att of atts) {
         const key = att.filename + "|" + att.size;
-        if (processed.has(id + "|" + key)) { summary.skipped++; continue; }
         const rule = rules.find((r: any) => ruleMatches(r, from, subject, att.filename));
         if (!rule) { summary.skipped++; continue; }
+        const group = rule.ruleId + "|" + att.filename.replace(/\d+/g, "#");
+        const snapshot = rule.reportFamily !== "ARCHIVE_ONLY";
+        if (processed.has(id + "|" + key)) { if (snapshot) seen.add(group); summary.skipped++; continue; }
+        if (snapshot && seen.has(group)) {
+          await admin.from("processed_emails").upsert({ messageId: id, attachmentKey: key, status: "SUPERSEDED", ruleId: rule.ruleId, attachmentName: att.filename });
+          summary.skipped++; continue;
+        }
+        if (snapshot) seen.add(group);
         if (Date.now() - started > TIME_BUDGET_MS) { summary.remaining++; continue; }
         summary.matchedAttachments++;
 
