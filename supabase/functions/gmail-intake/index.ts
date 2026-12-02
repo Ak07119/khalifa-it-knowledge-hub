@@ -9,6 +9,7 @@
 // deno-lint-ignore-file no-explicit-any
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import * as XLSX from "npm:xlsx@0.18.5";
+import { xlsxRows } from "./xlsx-stream.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -98,7 +99,7 @@ function collectAttachments(part: any, out: any[]) {
 const DEFAULT_MAPS: Record<string, Record<string,string>> = {"MASTER":{"Computer Serial Number":"serialNumber","Computer Name":"computerName","Computer IP Address":"ipAddress","Computer Current User Name":"currentUser","Computer Current User Display Name":"currentUserDisplayName","Computer AD Path":"adPath","Computer MAC Address":"macAddress","Computer Model":"model","Computer Manufacturer":"manufacturer","Computer O/S":"os","Computer SP / Release":"osRelease","Computer Online":"online","Computer Successful Scan Date":"lastScan","Computer AD Last Logon":"adLastLogon","Computer O/S Name":"osName","Computer Memory":"ram"},"BITLOCKER":{"Computer Serial Number":"serialNumber","Computer Name":"computerName","Computer Current User Name":"currentUser","Computer Current User Display Name":"displayName","PowerShell (Bitlocker Recovery Password) KeyProtectorId":"keyProtectorId","PowerShell (Bitlocker Recovery Password) RecoveryPassword":"recoveryPassword","Computer Successful Scan Date":"scanDate"},"DISK":{"Computer Serial Number":"serialNumber","Computer Name":"computerName","Disk Drive Physical Disk Type":"physicalType","Disk Drive Model":"model","Disk Drive Serial Number":"diskSerial","Disk Drive Size GB":"sizeGB","Disk Drive SMART Status":"smartStatus","Computer Successful Scan Date":"lastScan"},"DISK_HEALTH":{"Computer Serial Number":"serialNumber","Computer Name":"computerName","PowerShell (Disk Health Percentage) Model":"model","PowerShell (Disk Health Percentage) Serial":"diskSerial","PowerShell (Disk Health Percentage) Health":"health","PowerShell (Disk Health Percentage) Temp":"temperature","PowerShell (Disk Health Percentage) Letter":"driveLetter","Computer Successful Scan Date":"lastScan"},"WINDOWS_KEY":{"Computer Serial Number":"serialNumber","Computer Name":"computerName","Computer O/S Name":"osName","Computer SP / Release":"release","Computer O/S Architecture":"architecture","PowerShell (Get insatlled windows key) String":"installedKeyText","Computer Successful Scan Date":"scanDate"},"DRIVE_SPACE":{"Computer Name":"computerName","Computer Successful Scan Date":"scanDate","Logical Disk Device":"driveLetter","Logical Disk Size GB":"totalGB","Logical Disk Free Space GB":"freeGB","Logical Disk Free %":"freePercent"},"APPLICATIONS_GROUPED":{},"ARCHIVE_ONLY":{}};
 
 // ---------------------------------------------------------------- import
-async function importRows(admin: any, rule: any, grid: string[][], source: string, msgId: string) {
+async function importRows(admin: any, rule: any, grid: AsyncIterable<string[]> | Iterable<string[]>, source: string, msgId: string) {
   const family = rule.reportFamily;
   let added = 0, updated = 0, exceptions = 0, read = 0;
   const flush = async (rows: any[]) => {
@@ -117,7 +118,7 @@ async function importRows(admin: any, rule: any, grid: string[][], source: strin
   let rows: any[] = [];
   if (family === "APPLICATIONS_GROUPED") {
     let group = "";
-    for (const row of grid) {
+    for await (const row of grid) {
       if (rowEmpty(row)) continue;
       const first = String(row[0] || "").trim();
       if (normHeader(first) === "name") continue;
@@ -129,9 +130,11 @@ async function importRows(admin: any, rule: any, grid: string[][], source: strin
     }
   } else {
     const hr = Math.max(1, Number(rule.headerRow || 1));
-    const heads = (grid[hr - 1] || []).map((x) => String(x || "").trim());
-    for (let i = hr; i < grid.length; i++) {
-      const row = grid[i];
+    let heads: string[] = [], idx = 0;
+    for await (const row of grid) {
+      idx++;
+      if (idx < hr) continue;
+      if (idx === hr) { heads = (row || []).map((x) => String(x || "").trim()); continue; }
       if (rowEmpty(row)) continue;
       read++;
       const o: Record<string, string> = {};
@@ -223,7 +226,7 @@ Deno.serve(async (req: Request) => {
           if (up.error) throw new Error("Archive upload failed: " + up.error.message);
 
           if (rule.reportFamily !== "ARCHIVE_ONLY" && IMPORTABLE.includes(ext(att.filename))) {
-            const grid = parseGrid(bytes, att.filename);
+            const grid = ext(att.filename) === "xlsx" ? xlsxRows(bytes) : parseGrid(bytes, att.filename);
             const r = await importRows(admin, rule, grid, att.filename, id);
             read = r.read; merged = r.merged; exceptions = r.exceptions;
             status = exceptions ? "IMPORTED_WITH_EXCEPTIONS" : "IMPORTED";
