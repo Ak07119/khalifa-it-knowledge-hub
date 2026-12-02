@@ -12,6 +12,7 @@
   const DEFAULT_SENDER = 'ahmed.khalifa@xceedcc.com';
   const IDLE_MIN = Number(cfg.IDLE_MINUTES) || 15;
   const ALL = ['ADMIN', 'CONTRIBUTOR', 'VIEWER'];
+  const INV = ALL.concat(['IT_TEAM']); // inventory-only role (read-only device data)
   const FAMILIES = ['ARCHIVE_ONLY', 'MASTER', 'APPLICATIONS_GROUPED', 'BITLOCKER', 'DISK', 'DISK_HEALTH', 'WINDOWS_KEY', 'DRIVE_SPACE'];
 
   const configured = cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY &&
@@ -334,7 +335,7 @@
 
   // ---------------------------------------------------------------- inventory
   async function apiListDevices(token, text) {
-    await need(ALL);
+    await need(INV);
     let query = sb.from('devices').select('*').order('computerName').limit(250);
     const s = String(text || '').replace(/[,()*%\\"]/g, ' ').trim();
     if (s) {
@@ -344,7 +345,7 @@
     return q(query);
   }
   async function apiGetDevice(token, serial) {
-    const u = await need(ALL);
+    const u = await need(INV);
     const device = await q(sb.from('devices').select('*').eq('serialNumber', serial).maybeSingle());
     if (!device) throw new Error('Device not found');
     const isAdmin = u.role === 'ADMIN';
@@ -377,7 +378,7 @@
     await need(['ADMIN']);
     const e = String(email || '').trim().toLowerCase();
     if (!e || !/@/.test(e)) throw new Error('Valid email is required.');
-    if (['ADMIN', 'CONTRIBUTOR', 'VIEWER'].indexOf(role) < 0) throw new Error('Invalid role');
+    if (['ADMIN', 'CONTRIBUTOR', 'VIEWER', 'IT_TEAM'].indexOf(role) < 0) throw new Error('Invalid role');
     if (!password || String(password).length < 14) throw new Error('Password must be at least 14 characters.');
     await invokeFn('admin-users', { action: 'create', email: e, name: String(name || e).trim(), role, password: String(password) });
     await audit('USER_CREATE', 'User', e, { role });

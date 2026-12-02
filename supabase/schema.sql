@@ -13,7 +13,7 @@ create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   email text not null unique,
   "displayName" text not null default '',
-  role text not null default 'VIEWER' check (role in ('ADMIN','CONTRIBUTOR','VIEWER')),
+  role text not null default 'VIEWER' check (role in ('ADMIN','CONTRIBUTOR','VIEWER','IT_TEAM')),
   active boolean not null default false,
   "mustChangePassword" boolean not null default false,
   "jobTitle" text not null default 'IT Support Senior Supervisor',
@@ -402,6 +402,13 @@ begin
     execute format('drop policy if exists %I on public.%I', t || '_read', t);
     execute format(
       'create policy %I on public.%I for select to authenticated using (public.kh_ok(array[''ADMIN'',''CONTRIBUTOR'',''VIEWER'']))',
+      t || '_read', t);
+  end loop;
+  -- IT_TEAM (inventory.html): read-only on the device tables, nothing else
+  foreach t in array array['devices','disks','software','drive_space','windows_details'] loop
+    execute format('drop policy if exists %I on public.%I', t || '_read', t);
+    execute format(
+      'create policy %I on public.%I for select to authenticated using (public.kh_ok(array[''ADMIN'',''CONTRIBUTOR'',''VIEWER'',''IT_TEAM'']))',
       t || '_read', t);
   end loop;
 end $$;

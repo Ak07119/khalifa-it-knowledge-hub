@@ -41,7 +41,7 @@ Deno.serve(async (req: Request) => {
     const role = String(body.role || "");
     const password = String(body.password || "");
     if (!email || !/^[^@\s]+@[^@\s]+$/.test(email)) return json({ error: "Valid email is required." }, 400);
-    if (!["ADMIN", "CONTRIBUTOR", "VIEWER"].includes(role)) return json({ error: "Invalid role" }, 400);
+    if (!["ADMIN", "CONTRIBUTOR", "VIEWER", "IT_TEAM"].includes(role)) return json({ error: "Invalid role" }, 400);
     if (password.length < 14) return json({ error: "Password must be at least 14 characters." }, 400);
 
     const { error } = await admin.auth.admin.createUser({
@@ -50,7 +50,7 @@ Deno.serve(async (req: Request) => {
       email_confirm: true,
       user_metadata: { displayName: name },
       // app_metadata can only be written with the service key; the DB trigger reads it
-      app_metadata: { kh_role: role, kh_active: "true", kh_must_change: "true" },
+      app_metadata: { kh_role: role, kh_active: "true", kh_must_change: role === "IT_TEAM" ? "false" : "true" },
     });
     if (error) {
       const msg = /already|registered|exists/i.test(error.message) ? "User already exists." : error.message;
