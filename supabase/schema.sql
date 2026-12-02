@@ -136,11 +136,14 @@ create table if not exists public.knowledge_content (
   visibility text not null default 'PRIVATE' check (visibility in ('PUBLIC','PRIVATE')),
   "fileName" text not null default '',
   "mimeType" text not null default '',
+  "videoUrl" text not null default '',
   "createdBy" text not null default '',
   "createdAt" timestamptz not null default now(),
   "updatedAt" timestamptz not null default now(),
   status text not null default 'ACTIVE' check (status in ('ACTIVE','DELETED'))
 );
+
+alter table public.knowledge_content add column if not exists "videoUrl" text not null default '';
 
 create table if not exists public.stored_files (
   "fileId" uuid primary key default gen_random_uuid(),

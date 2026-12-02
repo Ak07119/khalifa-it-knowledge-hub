@@ -214,7 +214,7 @@
     const f = (c.stored_files && c.stored_files[0]) || null;
     return {
       contentId: c.contentId, title: c.title, category: c.category, summary: c.summary,
-      body: c.body || '', visibility: c.visibility || 'PRIVATE', createdAt: c.createdAt,
+      body: c.body || '', videoUrl: c.videoUrl || '', visibility: c.visibility || 'PRIVATE', createdAt: c.createdAt,
       fileId: f ? f.fileId : ''
     };
   }
@@ -260,6 +260,12 @@
     const rows = await q(sb.from('knowledge_content').select(CONTENT_SELECT).eq('status', 'ACTIVE').order('createdAt', { ascending: false }));
     return rows.map(publicContent);
   }
+  function cleanVideoUrl(v) {
+    v = String(v || '').trim();
+    if (!v) return '';
+    if (!/^https:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be|youtube-nocookie\.com|drive\.google\.com|docs\.google\.com)\//i.test(v)) throw new Error('Video link must be a YouTube or Google Drive https link.');
+    return v.slice(0, 500);
+  }
   async function apiCreateContent(token, data) {
     const u = await need(['ADMIN', 'CONTRIBUTOR']);
     if (!data || !String(data.title || '').trim()) throw new Error('Title is required.');
@@ -272,7 +278,7 @@
     const id = uuid();
     await q(sb.from('knowledge_content').insert({
       contentId: id, title: String(data.title).slice(0, 180), category: data.category || 'General',
-      summary: data.summary || '', body: data.body || '', visibility: vis,
+      summary: data.summary || '', body: data.body || '', videoUrl: cleanVideoUrl(data.videoUrl), visibility: vis,
       fileName: data.fileName || '', mimeType: data.mimeType || '', createdBy: u.email
     }));
     if (bytes) {
@@ -293,7 +299,7 @@
   async function apiUpdateContent(token, id, data) {
     const u = await need(['ADMIN', 'CONTRIBUTOR']);
     data = data || {};
-    const patch = { summary: data.summary || '', body: data.body || '', updatedAt: nowIso() };
+    const patch = { summary: data.summary || '', body: data.body || '', videoUrl: cleanVideoUrl(data.videoUrl), updatedAt: nowIso() };
     if (data.title) patch.title = String(data.title).slice(0, 180);
     if (data.category) patch.category = data.category;
     if (u.role === 'ADMIN' && (data.visibility === 'PUBLIC' || data.visibility === 'PRIVATE')) patch.visibility = data.visibility;
