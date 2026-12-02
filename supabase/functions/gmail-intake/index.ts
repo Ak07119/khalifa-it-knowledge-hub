@@ -94,6 +94,9 @@ function collectAttachments(part: any, out: any[]) {
   (part.parts || []).forEach((p: any) => collectAttachments(p, out));
 }
 
+// Default column maps (used when a rule has an empty column map)
+const DEFAULT_MAPS: Record<string, Record<string,string>> = {"MASTER":{"Computer Serial Number":"serialNumber","Computer Name":"computerName","Computer IP Address":"ipAddress","Computer Current User Name":"currentUser","Computer Current User Display Name":"currentUserDisplayName","Computer AD Path":"adPath","Computer MAC Address":"macAddress","Computer Model":"model","Computer Manufacturer":"manufacturer","Computer O/S":"os","Computer SP / Release":"osRelease","Computer Online":"online","Computer Successful Scan Date":"lastScan","Computer AD Last Logon":"adLastLogon","Computer O/S Name":"osName","Computer Memory":"ram"},"BITLOCKER":{"Computer Serial Number":"serialNumber","Computer Name":"computerName","Computer Current User Name":"currentUser","Computer Current User Display Name":"displayName","PowerShell (Bitlocker Recovery Password) KeyProtectorId":"keyProtectorId","PowerShell (Bitlocker Recovery Password) RecoveryPassword":"recoveryPassword","Computer Successful Scan Date":"scanDate"},"DISK":{"Computer Serial Number":"serialNumber","Computer Name":"computerName","Disk Drive Physical Disk Type":"physicalType","Disk Drive Model":"model","Disk Drive Serial Number":"diskSerial","Disk Drive Size GB":"sizeGB","Disk Drive SMART Status":"smartStatus","Computer Successful Scan Date":"lastScan"},"DISK_HEALTH":{"Computer Serial Number":"serialNumber","Computer Name":"computerName","PowerShell (Disk Health Percentage) Model":"model","PowerShell (Disk Health Percentage) Serial":"diskSerial","PowerShell (Disk Health Percentage) Health":"health","PowerShell (Disk Health Percentage) Temp":"temperature","PowerShell (Disk Health Percentage) Letter":"driveLetter","Computer Successful Scan Date":"lastScan"},"WINDOWS_KEY":{"Computer Serial Number":"serialNumber","Computer Name":"computerName","Computer O/S Name":"osName","Computer SP / Release":"release","Computer O/S Architecture":"architecture","PowerShell (Get insatlled windows key) String":"installedKeyText","Computer Successful Scan Date":"scanDate"},"DRIVE_SPACE":{"Computer Name":"computerName","Computer Successful Scan Date":"scanDate","Logical Disk Device":"driveLetter","Logical Disk Size GB":"totalGB","Logical Disk Free Space GB":"freeGB","Logical Disk Free %":"freePercent"},"APPLICATIONS_GROUPED":{},"ARCHIVE_ONLY":{}};
+
 // ---------------------------------------------------------------- import
 async function importRows(admin: any, rule: any, grid: string[][], source: string, msgId: string) {
   const family = rule.reportFamily;
@@ -105,7 +108,11 @@ async function importRows(admin: any, rule: any, grid: string[][], source: strin
     added += Number(data.added || 0); updated += Number(data.updated || 0); exceptions += Number(data.exceptions || 0);
   };
   let map: Record<string, string> = {};
-  try { map = buildMap(JSON.parse(rule.columnMapJson || "{}")); } catch { throw new Error("Rule column map is not valid JSON."); }
+  try {
+    let raw = JSON.parse(rule.columnMapJson || "{}");
+    if (!raw || !Object.keys(raw).length) raw = DEFAULT_MAPS[family] || {};
+    map = buildMap(raw);
+  } catch { throw new Error("Rule column map is not valid JSON."); }
 
   let rows: any[] = [];
   if (family === "APPLICATIONS_GROUPED") {
@@ -149,7 +156,12 @@ Deno.serve(async (req: Request) => {
 
     // auth: hourly cron (shared secret) OR an active ADMIN's session
     const cronSecret = Deno.env.get("CRON_SECRET");
-    const cronOk = !!cronSecret && req.headers.get("x-cron-secret") === cronSecret;
+    const hdrSecret = req.headers.get("x-cron-secret") || "";
+    let cronOk = !!cronSecret && hdrSecret === cronSecret;
+    if (!cronOk && hdrSecret) {
+      const { data: ok } = await admin.rpc("kh_cron_ok", { p: hdrSecret });
+      cronOk = ok === true;
+    }
     if (!cronOk) {
       const userClient = createClient(url, anon, { global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } } });
       const { data: { user } } = await userClient.auth.getUser();
@@ -169,9 +181,9 @@ Deno.serve(async (req: Request) => {
     summary.scannedThreads = ids.length;
 
     const { data: done } = ids.length
-      ? await admin.from("processed_emails").select("messageId,attachmentKey").in("messageId", ids)
+      ? await admin.from("processed_emails").select("messageId,attachmentKey,status").in("messageId", ids)
       : { data: [] as any[] };
-    const processed = new Set((done || []).map((r: any) => r.messageId + "|" + r.attachmentKey));
+    const processed = new Set((done || []).filter((r: any) => r.status !== "ERROR").map((r: any) => r.messageId + "|" + r.attachmentKey));
 
     for (const id of ids) {
       if (Date.now() - started > TIME_BUDGET_MS) { summary.remaining++; continue; }

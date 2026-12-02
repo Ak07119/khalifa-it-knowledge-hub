@@ -832,3 +832,9 @@ grant execute on function public.kh_audit(text, text, text, jsonb), public.kh_lo
   public.kh_stats(), public.kh_admin_set_user_active(text, boolean) to authenticated, service_role;
 revoke execute on function public.kh_handle_new_user(), public.kh_password_changed(),
   public.kh_content_guard() from public, anon, authenticated;
+
+-- 11. Hourly Gmail intake (cron secret kept in Vault, no env secret needed)
+-- create extension if not exists pg_net with schema extensions; create extension if not exists pg_cron with schema pg_catalog;
+-- select vault.create_secret(encode(extensions.gen_random_bytes(32),'hex'),'kh_cron_secret');
+-- function public.kh_cron_ok(text) (service_role only) compares the x-cron-secret header with that secret;
+-- select cron.schedule('gmail-intake-hourly','0 * * * *', $$ select net.http_post(url:='https://<project>.supabase.co/functions/v1/gmail-intake', headers:=jsonb_build_object('Content-Type','application/json','x-cron-secret',(select decrypted_secret from vault.decrypted_secrets where name='kh_cron_secret')), body:='{}'::jsonb, timeout_milliseconds:=120000) $$);

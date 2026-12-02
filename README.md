@@ -27,22 +27,12 @@ Roles: `ADMIN`, `CONTRIBUTOR`, `VIEWER`. All permissions are enforced in the dat
 Dashboard > Authentication > Users > **Add user > Create new user**, tick *Auto Confirm User*.
 The **first** user ever created becomes an active `ADMIN` automatically. Sign in on the site with it; add everybody else from *User Management* (they get a temporary password and must change it at first login).
 
-### 4. Gmail intake (optional, replaces the Apps Script hourly trigger)
-1. Google Cloud Console: create a project, enable **Gmail API**, create an **OAuth client ID**, and add `https://developers.google.com/oauthplayground` as an authorised redirect URI.
-2. OAuth Playground (gear icon: *Use your own OAuth credentials*): authorise scope `https://www.googleapis.com/auth/gmail.readonly` with the mailbox that receives the PDQ reports, then *Exchange authorization code for tokens* and copy the **refresh token**.
-3. Supabase Dashboard > Edge Functions > Secrets, add:
-   `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `CRON_SECRET` (any long random string).
-4. Enable the `pg_cron` and `pg_net` extensions, then schedule it hourly (replace `<CRON_SECRET>`):
-
-```sql
-select cron.schedule('gmail-intake-hourly', '0 * * * *', $$
-  select net.http_post(
-    url     := 'https://rbzfvvwuzvclkyprhwwi.supabase.co/functions/v1/gmail-intake',
-    headers := jsonb_build_object('Content-Type','application/json','x-cron-secret','<CRON_SECRET>'),
-    body    := '{}'::jsonb);
-$$);
-```
-"Run now" in *Automation & Email* calls the same function with the admin's session.
+### 4. Gmail intake (replaces the Apps Script hourly trigger)
+1. Google Cloud Console: create a project, enable **Gmail API**, configure the OAuth consent screen (External, add your Gmail as test user, then *Publish app* so the token does not expire), create an **OAuth client ID** (Web application) with redirect URI `https://developers.google.com/oauthplayground`.
+2. OAuth Playground (gear icon: *Use your own OAuth credentials*): authorise scope `https://www.googleapis.com/auth/gmail.readonly` with the mailbox that receives the PDQ reports, *Exchange authorization code for tokens*, copy the **refresh token**.
+3. Supabase Dashboard > Edge Functions > Secrets: add `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`.
+4. The hourly job (`pg_cron` job `gmail-intake-hourly`) is already scheduled; it authenticates with the vault secret `kh_cron_secret` (checked by `kh_cron_ok`), so no `CRON_SECRET` is needed.
+"Run now" in *Automation & Email* calls the same function with the admin's session. Rules can be edited/deleted there; an empty column map uses the default map of the report family.
 
 ## Notes
 - Manual imports (CSV/XLS/XLSX) are parsed in the browser (SheetJS, loaded on demand) and merged by the `kh_import_batch` database function in batches. An import in progress is kept in memory: if you reload the page mid-import, just start it again (merges are idempotent).
