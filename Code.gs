@@ -1,4 +1,15 @@
-function doGet(){return HtmlService.createHtmlOutputFromFile('Index').setTitle(KH.NAME+' V2.0').setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT).addMetaTag('viewport','width=device-width, initial-scale=1');}
+function jsonOut_(obj){return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);}
+function doGet(){return jsonOut_({ok:true,service:KH.NAME,message:'API is running. The UI is hosted on GitHub Pages.'});}
+function doPost(e){
+  try{
+    const raw=e&&e.postData&&e.postData.contents?e.postData.contents:'';
+    const req=JSON.parse(raw||'{}');
+    const data=apiDispatch(req.fn,req.args);
+    return jsonOut_({ok:true,data:data});
+  }catch(err){
+    return jsonOut_({ok:false,error:String(err&&err.message?err.message:err)});
+  }
+}
 function apiLogin(email,password){return login(email,password);}
 function apiLogout(token){return logout(token);}
 function apiChangePassword(token,oldPass,newPass){return changeOwnPassword(token,oldPass,newPass);}
