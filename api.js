@@ -118,7 +118,8 @@
 
   // ---------------------------------------------------------------- auth
   async function apiLogin(email, password) {
-    const e = String(email || '').trim().toLowerCase();
+    let e = String(email || '').trim().toLowerCase();
+    if (e && e.indexOf('@') < 0) e = e.replace(/\s+/g, '.') + '@xceedcc.com'; // username -> company email
     const { error } = await sb.auth.signInWithPassword({ email: e, password: String(password || '') });
     if (error) throw new Error('Invalid username or password.');
     cached = null;
