@@ -102,6 +102,8 @@ const DEFAULT_MAPS: Record<string, Record<string,string>> = {"MASTER":{"Computer
 async function importRows(admin: any, rule: any, grid: AsyncIterable<string[]> | Iterable<string[]>, source: string, msgId: string) {
   const family = rule.reportFamily;
   let added = 0, updated = 0, exceptions = 0, read = 0;
+  let runStart: string | null = null;
+  if (family === "MASTER") { const t = await admin.rpc("kh_now"); runStart = t.data || null; }
   const flush = async (rows: any[]) => {
     if (!rows.length) return;
     const { data, error } = await admin.rpc("kh_import_batch", { p_family: family, p_rows: rows, p_source: source, p_msg: msgId });
@@ -144,6 +146,11 @@ async function importRows(admin: any, rule: any, grid: AsyncIterable<string[]> |
     }
   }
   await flush(rows);
+  if (family === "MASTER" && runStart) {
+    // devices missing from this full report are flagged MISSING (never deleted); guarded against partial reports
+    const { error } = await admin.rpc("kh_mark_missing", { p_run_started: runStart });
+    if (error) console.error("kh_mark_missing failed:", error.message);
+  }
   return { read, merged: added + updated, exceptions };
 }
 

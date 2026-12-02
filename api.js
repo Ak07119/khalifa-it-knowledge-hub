@@ -334,9 +334,20 @@
   }
 
   // ---------------------------------------------------------------- inventory
-  async function apiListDevices(token, text) {
+  async function apiDeviceCounts() {
+    await need(INV);
+    return q(sb.rpc('kh_device_counts'));
+  }
+  async function apiSetDeviceStatus(token, serial, status) {
+    await need(['ADMIN']);
+    await q(sb.rpc('kh_admin_set_device_status', { p_serial: serial, p_status: status }));
+    return true;
+  }
+  async function apiListDevices(token, text, status) {
     await need(INV);
     let query = sb.from('devices').select('*').order('computerName').limit(250);
+    if (status === 'ACTIVE' || status === 'MISSING' || status === 'RETIRED') query = query.eq('status', status);
+    else if (status === 'INACTIVE') query = query.in('status', ['MISSING', 'RETIRED']);
     const s = String(text || '').replace(/[,()*%\\"]/g, ' ').trim();
     if (s) {
       const p = '*' + s + '*';
@@ -349,16 +360,17 @@
     const device = await q(sb.from('devices').select('*').eq('serialNumber', serial).maybeSingle());
     if (!device) throw new Error('Device not found');
     const isAdmin = u.role === 'ADMIN';
-    const [disks, apps, bitlocker, driveSpace, windows] = await Promise.all([
+    const [disks, apps, bitlocker, driveSpace, windows, history] = await Promise.all([
       q(sb.from('disks').select('*').eq('serialNumber', serial)),
       fetchAll(() => sb.from('software').select('*').eq('serialNumber', serial).order('name')),
       isAdmin ? q(sb.from('bitlocker').select('*').eq('serialNumber', serial)) : Promise.resolve([]),
       q(sb.from('drive_space').select('*').eq('serialNumber', serial)),
-      q(sb.from('windows_details').select('*').eq('serialNumber', serial))
+      q(sb.from('windows_details').select('*').eq('serialNumber', serial)),
+      q(sb.from('device_history').select('*').eq('serialNumber', serial).order('changedAt', { ascending: false }).order('id', { ascending: false }).limit(500))
     ]);
     await audit('DEVICE_PROFILE_VIEW', 'Computer', serial, {});
     if (bitlocker.length) await audit('BITLOCKER_DATA_VIEW', 'Computer', serial, { records: bitlocker.length });
-    return { device, disks, apps, bitlocker, bitlockerRestricted: !isAdmin, driveSpace, windows };
+    return { device, disks, apps, bitlocker, bitlockerRestricted: !isAdmin, driveSpace, windows, history };
   }
   async function apiGetBitLocker(token, serial) {
     await need(['ADMIN']);
@@ -585,6 +597,9 @@
   }
   async function finishJob(j) {
     j.status = 'COMPLETED';
+    if (j.family === 'MASTER' && j.runStart) {
+      try { j.missing = await q(sb.rpc('kh_mark_missing', { p_run_started: j.runStart })); } catch (e) { j.missing = null; }
+    }
     await q(sb.from('import_history').insert({
       importId: j.jobId, messageId: 'MANUAL', attachmentName: j.sourceName, reportFamily: j.family, ruleId: 'MANUAL_BATCH',
       status: j.exceptions ? 'IMPORTED_WITH_EXCEPTIONS' : 'IMPORTED', rowsRead: j.total,
@@ -620,6 +635,7 @@
         }
       }
       if (rows.length) {
+        if (j.family === 'MASTER' && !j.runStart) j.runStart = await q(sb.rpc('kh_now'));
         const r = await q(sb.rpc('kh_import_batch', { p_family: j.family, p_rows: rows, p_source: j.sourceName, p_msg: 'MANUAL' }));
         j.added += Number(r.added || 0); j.updated += Number(r.updated || 0); j.exceptions += Number(r.exceptions || 0);
       }
@@ -638,7 +654,7 @@
   // ---------------------------------------------------------------- dispatcher
   const API = {
     apiLogin, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
-    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices,
+    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiDeviceCounts, apiSetDeviceStatus,
     apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminRules, apiAdminHistory,
     apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiSaveProfile,
     apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto,

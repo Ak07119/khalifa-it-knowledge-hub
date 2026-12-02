@@ -848,3 +848,24 @@ revoke execute on function public.kh_handle_new_user(), public.kh_password_chang
 -- select vault.create_secret(encode(extensions.gen_random_bytes(32),'hex'),'kh_cron_secret');
 -- function public.kh_cron_ok(text) (service_role only) compares the x-cron-secret header with that secret;
 -- select cron.schedule('gmail-intake-hourly','0 * * * *', $$ select net.http_post(url:='https://<project>.supabase.co/functions/v1/gmail-intake', headers:=jsonb_build_object('Content-Type','application/json','x-cron-secret',(select decrypted_secret from vault.decrypted_secrets where name='kh_cron_secret')), body:='{}'::jsonb, timeout_milliseconds:=120000) $$);
+
+-- ============ Device history & status (applied as migrations device_history_and_status + device_track_clock_ts) ============
+alter table public.devices
+  add column if not exists status text not null default 'ACTIVE' check (status in ('ACTIVE','MISSING','RETIRED')),
+  add column if not exists "lastSeenInReport" timestamptz,
+  add column if not exists "missingSince" timestamptz;
+create index if not exists devices_status_idx on public.devices (status);
+create table if not exists public.device_history (
+  id bigint generated always as identity primary key,
+  "serialNumber" text not null,
+  "changedAt" timestamptz not null default now(),
+  "eventType" text not null check ("eventType" in ('FIRST_SEEN','BASELINE','CHANGE','MISSING','RETURNED','RETIRED','REACTIVATED')),
+  field text not null default '', "oldValue" text not null default '', "newValue" text not null default '', "sourceReport" text not null default ''
+);
+create index if not exists device_history_serial_idx on public.device_history ("serialNumber","changedAt" desc);
+alter table public.device_history enable row level security;
+create policy device_history_read on public.device_history for select to authenticated
+  using (public.kh_ok(array['ADMIN','CONTRIBUTOR','VIEWER','IT_TEAM']));
+-- Trigger kh_device_track (BEFORE INSERT/UPDATE on devices): logs FIRST_SEEN / CHANGE / RETURNED and sets lastSeenInReport.
+-- RPCs: kh_now(), kh_mark_missing(run_started, min_ratio=0.8) [guarded], kh_admin_set_device_status(serial,status), kh_device_counts().
+-- Full definitions live in the Supabase project (see migrations list).
