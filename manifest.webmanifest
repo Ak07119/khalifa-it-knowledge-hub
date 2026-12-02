@@ -1,0 +1,16 @@
+{
+  "id": "/khalifa-it-knowledge-hub/index.html",
+  "name": "Khalifa IT Knowledge Hub",
+  "short_name": "Khalifa Hub",
+  "description": "Private IT knowledge portal, computer inventory and PDQ reporting.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#061426",
+  "theme_color": "#061426",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
