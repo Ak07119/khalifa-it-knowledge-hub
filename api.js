@@ -343,26 +343,38 @@
     await q(sb.rpc('kh_admin_set_device_status', { p_serial: serial, p_status: status }));
     return true;
   }
-  function deviceFilters(query, text, status) {
+  function deviceFilters(query, text, status, f) {
     if (status === 'ACTIVE' || status === 'MISSING' || status === 'RETIRED') query = query.eq('status', status);
     const terms = String(text || '').replace(/[,()*%\\"]/g, ' ').trim().split(/\s+/).filter(Boolean).slice(0, 6);
     for (const t of terms) query = query.or(['serialNumber', 'computerName', 'model', 'currentUser', 'currentUserDisplayName', 'ipAddress', 'manufacturer'].map(c => c + '.ilike.*' + t + '*').join(','));
+    f = f || {};
+    if (f.os === '11') query = query.ilike('osName', '*Windows 11*');
+    else if (f.os === '10') query = query.ilike('osName', '*Windows 10*');
+    else if (f.os === 'other') query = query.not('osName', 'ilike', '*Windows 10*').not('osName', 'ilike', '*Windows 11*');
+    const ago = h => new Date(Date.now() - h * 3600e3).toISOString().slice(0, 19);
+    if (f.scan === 'today') query = query.gte('lastScan', ago(24));
+    else if (f.scan === 'week') query = query.gte('lastScan', ago(168));
+    else if (f.scan === 'stale') query = query.lt('lastScan', ago(168)).neq('lastScan', '');
+    else if (f.scan === 'none') query = query.eq('lastScan', '');
+    if (f.tpm === 'ready') query = query.ilike('tpmState', 'ready');
+    else if (f.tpm === 'notready') query = query.neq('tpmState', '').not('tpmState', 'ilike', 'ready');
+    else if (f.tpm === 'unknown') query = query.eq('tpmState', '');
     return query;
   }
-  async function apiSearchDevices(token, text, status, offset, limit) {
+  async function apiSearchDevices(token, text, status, offset, limit, filt) {
     await need(INV);
     offset = Math.max(0, Number(offset) || 0); limit = Math.min(500, Math.max(1, Number(limit) || 100));
-    const r = await deviceFilters(sb.from('devices').select('*', { count: 'exact' }).order('computerName').order('serialNumber').range(offset, offset + limit - 1), text, status);
+    const r = await deviceFilters(sb.from('devices').select('*', { count: 'exact' }).order('computerName').order('serialNumber').range(offset, offset + limit - 1), text, status, filt);
     if (r.error) fail(r.error);
     return { rows: r.data || [], total: r.count || 0 };
   }
-  const EXPORT_COLS = [['Computer Serial Number', 'serialNumber'], ['Computer Name', 'computerName'], ['Computer IP Address', 'ipAddress'], ['Computer Current User Name', 'currentUser'], ['Computer Current User Display Name', 'currentUserDisplayName'], ['Computer AD Path', 'adPath'], ['Computer MAC Address', 'macAddress'], ['Computer Model', 'model'], ['Computer Manufacturer', 'manufacturer'], ['Computer O/S', 'os'], ['Computer SP / Release', 'osRelease'], ['Computer Online', 'online'], ['Computer Successful Scan Date', 'lastScan'], ['Computer AD Last Logon', 'adLastLogon'], ['Computer O/S Name', 'osName'], ['Computer Memory', 'ram'], ['Status', 'status'], ['Last Seen In Report', 'lastSeenInReport'], ['First Seen', 'firstSeen']];
-  async function apiExportDevices(token, text, status, format) {
+  const EXPORT_COLS = [['Computer Serial Number', 'serialNumber'], ['Computer Name', 'computerName'], ['Computer IP Address', 'ipAddress'], ['Computer Current User Name', 'currentUser'], ['Computer Current User Display Name', 'currentUserDisplayName'], ['Computer AD Path', 'adPath'], ['Computer MAC Address', 'macAddress'], ['Computer Model', 'model'], ['Computer Manufacturer', 'manufacturer'], ['Computer O/S', 'os'], ['Computer SP / Release', 'osRelease'], ['Computer Online', 'online'], ['Computer Successful Scan Date', 'lastScan'], ['Computer AD Last Logon', 'adLastLogon'], ['Computer O/S Name', 'osName'], ['Computer Memory', 'ram'], ['Computer TPM State', 'tpmState'], ['Computer TPM Version', 'tpmVersion'], ['Status', 'status'], ['Last Seen In Report', 'lastSeenInReport'], ['First Seen', 'firstSeen']];
+  async function apiExportDevices(token, text, status, format, filt) {
     const u = await need(INV);
     format = ['csv', 'xlsx', 'xls'].indexOf(format) >= 0 ? format : 'csv';
     const rows = [];
     for (let from = 0; from < 20000; from += 1000) {
-      const part = await q(deviceFilters(sb.from('devices').select('*').order('computerName').order('serialNumber').range(from, from + 999), text, status));
+      const part = await q(deviceFilters(sb.from('devices').select('*').order('computerName').order('serialNumber').range(from, from + 999), text, status, filt));
       rows.push(...part);
       if (part.length < 1000) break;
     }
