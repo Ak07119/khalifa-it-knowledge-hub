@@ -343,16 +343,49 @@
     await q(sb.rpc('kh_admin_set_device_status', { p_serial: serial, p_status: status }));
     return true;
   }
-  async function apiSearchDevices(token, text, status, offset, limit) {
-    await need(INV);
-    offset = Math.max(0, Number(offset) || 0); limit = Math.min(500, Math.max(1, Number(limit) || 100));
-    let query = sb.from('devices').select('*', { count: 'exact' }).order('computerName').order('serialNumber').range(offset, offset + limit - 1);
+  function deviceFilters(query, text, status) {
     if (status === 'ACTIVE' || status === 'MISSING' || status === 'RETIRED') query = query.eq('status', status);
     const terms = String(text || '').replace(/[,()*%\\"]/g, ' ').trim().split(/\s+/).filter(Boolean).slice(0, 6);
     for (const t of terms) query = query.or(['serialNumber', 'computerName', 'model', 'currentUser', 'currentUserDisplayName', 'ipAddress', 'manufacturer'].map(c => c + '.ilike.*' + t + '*').join(','));
-    const r = await query;
+    return query;
+  }
+  async function apiSearchDevices(token, text, status, offset, limit) {
+    await need(INV);
+    offset = Math.max(0, Number(offset) || 0); limit = Math.min(500, Math.max(1, Number(limit) || 100));
+    const r = await deviceFilters(sb.from('devices').select('*', { count: 'exact' }).order('computerName').order('serialNumber').range(offset, offset + limit - 1), text, status);
     if (r.error) fail(r.error);
     return { rows: r.data || [], total: r.count || 0 };
+  }
+  const EXPORT_COLS = [['Computer Serial Number', 'serialNumber'], ['Computer Name', 'computerName'], ['Computer IP Address', 'ipAddress'], ['Computer Current User Name', 'currentUser'], ['Computer Current User Display Name', 'currentUserDisplayName'], ['Computer AD Path', 'adPath'], ['Computer MAC Address', 'macAddress'], ['Computer Model', 'model'], ['Computer Manufacturer', 'manufacturer'], ['Computer O/S', 'os'], ['Computer SP / Release', 'osRelease'], ['Computer Online', 'online'], ['Computer Successful Scan Date', 'lastScan'], ['Computer AD Last Logon', 'adLastLogon'], ['Computer O/S Name', 'osName'], ['Computer Memory', 'ram'], ['Status', 'status'], ['Last Seen In Report', 'lastSeenInReport'], ['First Seen', 'firstSeen']];
+  async function apiExportDevices(token, text, status, format) {
+    const u = await need(INV);
+    format = ['csv', 'xlsx', 'xls'].indexOf(format) >= 0 ? format : 'csv';
+    const rows = [];
+    for (let from = 0; from < 20000; from += 1000) {
+      const part = await q(deviceFilters(sb.from('devices').select('*').order('computerName').order('serialNumber').range(from, from + 999), text, status));
+      rows.push(...part);
+      if (part.length < 1000) break;
+    }
+    const aoa = [EXPORT_COLS.map(c => c[0])].concat(rows.map(d => EXPORT_COLS.map(c => d[c[1]] == null ? '' : String(d[c[1]]))));
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '_');
+    const name = 'Computer_Inventory_' + stamp + '.' + format;
+    let bytes, mime;
+    if (format === 'csv') {
+      const esc = v => /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+      const text2 = '\ufeff' + aoa.map(r => r.map(esc).join(',')).join('\r\n');
+      bytes = new TextEncoder().encode(text2); mime = 'text/csv';
+    } else {
+      await loadXlsx();
+      const ws = window.XLSX.utils.aoa_to_sheet(aoa);
+      ws['!cols'] = EXPORT_COLS.map(c => ({ wch: Math.min(40, Math.max(12, c[0].length)) }));
+      const wb = window.XLSX.utils.book_new();
+      window.XLSX.utils.book_append_sheet(wb, ws, 'Computers');
+      bytes = new Uint8Array(window.XLSX.write(wb, { bookType: format === 'xls' ? 'biff8' : 'xlsx', type: 'array' }));
+      mime = format === 'xls' ? 'application/vnd.ms-excel' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    }
+    await audit('DEVICE_EXPORT', 'Computer', 'list', { format, rows: rows.length, search: String(text || '').slice(0, 80), status: status || 'ALL' });
+    let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return { name, mimeType: mime, base64: btoa(bin), rows: rows.length };
   }
   async function apiListDevices(token, text, status) {
     await need(INV);
@@ -687,7 +720,7 @@
   // ---------------------------------------------------------------- dispatcher
   const API = {
     apiLogin, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
-    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiDeviceCounts, apiSetDeviceStatus,
+    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiDeviceCounts, apiSetDeviceStatus,
     apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminRules, apiAdminHistory,
     apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
     apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto,
