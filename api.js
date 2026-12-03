@@ -334,6 +334,10 @@
   }
 
   // ---------------------------------------------------------------- inventory
+  async function apiDeviceFacets() {
+    await need(INV);
+    return q(sb.rpc('kh_device_facets'));
+  }
   async function apiDeviceCounts() {
     await need(INV);
     return q(sb.rpc('kh_device_counts'));
@@ -350,6 +354,18 @@
     f = f || {};
     if (f.kind === 'WFH') query = query.or('computerName.ilike.L-*,computerName.ilike.D-*');
     else if (f.kind === 'WFS') query = query.not('computerName', 'ilike', 'L-*').not('computerName', 'ilike', 'D-*');
+    if (f.ram === 'le4') query = query.lte('ramGB', 4);
+    else if (f.ram === '8') query = query.gt('ramGB', 4).lte('ramGB', 8);
+    else if (f.ram === '12') query = query.gt('ramGB', 8).lte('ramGB', 12);
+    else if (f.ram === '16') query = query.gt('ramGB', 12).lte('ramGB', 16);
+    else if (f.ram === 'ge24') query = query.gt('ramGB', 16);
+    if (f.disk === 'SSD') query = query.eq('hasSsd', true);
+    else if (f.disk === 'HDD') query = query.eq('hasHdd', true);
+    else if (f.disk === 'none') query = query.eq('hasSsd', false).eq('hasHdd', false);
+    if (f.health === 'attn') query = query.eq('diskAttention', true);
+    else if (f.health === 'ok') query = query.eq('diskAttention', false);
+    if (f.maker) query = query.eq('manufacturer', String(f.maker).slice(0, 80));
+    if (f.model) query = query.eq('model', String(f.model).slice(0, 120));
     if (f.os === '11') query = query.ilike('osName', '*Windows 11*');
     else if (f.os === '10') query = query.ilike('osName', '*Windows 10*');
     else if (f.os === 'other') query = query.not('osName', 'ilike', '*Windows 10*').not('osName', 'ilike', '*Windows 11*');
@@ -366,21 +382,22 @@
   async function apiSearchDevices(token, text, status, offset, limit, filt) {
     await need(INV);
     offset = Math.max(0, Number(offset) || 0); limit = Math.min(500, Math.max(1, Number(limit) || 100));
-    const r = await deviceFilters(sb.from('devices').select('*', { count: 'exact' }).order('computerName').order('serialNumber').range(offset, offset + limit - 1), text, status, filt);
+    const r = await deviceFilters(sb.from('devices_v').select('*', { count: 'exact' }).order('computerName').order('serialNumber').range(offset, offset + limit - 1), text, status, filt);
     if (r.error) fail(r.error);
     return { rows: r.data || [], total: r.count || 0 };
   }
-  const EXPORT_COLS = [['Computer Serial Number', 'serialNumber'], ['Computer Name', 'computerName'], ['Computer IP Address', 'ipAddress'], ['Computer Current User Name', 'currentUser'], ['Computer Current User Display Name', 'currentUserDisplayName'], ['Computer AD Path', 'adPath'], ['Computer MAC Address', 'macAddress'], ['Computer Model', 'model'], ['Computer Manufacturer', 'manufacturer'], ['Computer O/S', 'os'], ['Computer SP / Release', 'osRelease'], ['Computer Online', 'online'], ['Computer Successful Scan Date', 'lastScan'], ['Computer AD Last Logon', 'adLastLogon'], ['Computer O/S Name', 'osName'], ['Computer Memory', 'ram'], ['Computer TPM State', 'tpmState'], ['Computer TPM Version', 'tpmVersion'], ['Device Type', '_kind'], ['Status', 'status'], ['Last Seen In Report', 'lastSeenInReport'], ['First Seen', 'firstSeen']];
+  const EXPORT_COLS = [['Computer Serial Number', 'serialNumber'], ['Computer Name', 'computerName'], ['Computer IP Address', 'ipAddress'], ['Computer Current User Name', 'currentUser'], ['Computer Current User Display Name', 'currentUserDisplayName'], ['Computer AD Path', 'adPath'], ['Computer MAC Address', 'macAddress'], ['Computer Model', 'model'], ['Computer Manufacturer', 'manufacturer'], ['Computer O/S', 'os'], ['Computer SP / Release', 'osRelease'], ['Computer Online', 'online'], ['Computer Successful Scan Date', 'lastScan'], ['Computer AD Last Logon', 'adLastLogon'], ['Computer O/S Name', 'osName'], ['Computer Memory', 'ram'], ['Disk Type', '_disk'], ['Computer TPM State', 'tpmState'], ['Computer TPM Version', 'tpmVersion'], ['Device Type', '_kind'], ['Status', 'status'], ['Last Seen In Report', 'lastSeenInReport'], ['First Seen', 'firstSeen']];
   async function apiExportDevices(token, text, status, format, filt) {
     const u = await need(INV);
     format = ['csv', 'xlsx', 'xls'].indexOf(format) >= 0 ? format : 'csv';
     const rows = [];
     for (let from = 0; from < 20000; from += 1000) {
-      const part = await q(deviceFilters(sb.from('devices').select('*').order('computerName').order('serialNumber').range(from, from + 999), text, status, filt));
+      const part = await q(deviceFilters(sb.from('devices_v').select('*').order('computerName').order('serialNumber').range(from, from + 999), text, status, filt));
       rows.push(...part);
       if (part.length < 1000) break;
     }
     rows.forEach(d => { d._kind = /^[LD]-/i.test(String(d.computerName || '')) ? 'WFH' : 'WFS'; });
+    rows.forEach(d => { d._disk = d.hasSsd && d.hasHdd ? 'SSD+HDD' : d.hasSsd ? 'SSD' : d.hasHdd ? 'HDD' : ''; });
     const aoa = [EXPORT_COLS.map(c => c[0])].concat(rows.map(d => EXPORT_COLS.map(c => d[c[1]] == null ? '' : String(d[c[1]]))));
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '_');
     const name = 'Computer_Inventory_' + stamp + '.' + format;
@@ -735,7 +752,7 @@
   // ---------------------------------------------------------------- dispatcher
   const API = {
     apiLogin, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
-    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiDeviceCounts, apiSetDeviceStatus,
+    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiDeviceCounts, apiDeviceFacets, apiSetDeviceStatus,
     apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminRules, apiAdminHistory,
     apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
     apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto,
