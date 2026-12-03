@@ -348,6 +348,8 @@
     const terms = String(text || '').replace(/[,()*%\\"]/g, ' ').trim().split(/\s+/).filter(Boolean).slice(0, 6);
     for (const t of terms) query = query.or(['serialNumber', 'computerName', 'model', 'currentUser', 'currentUserDisplayName', 'ipAddress', 'manufacturer'].map(c => c + '.ilike.*' + t + '*').join(','));
     f = f || {};
+    if (f.kind === 'WFH') query = query.or('computerName.ilike.L-*,computerName.ilike.D-*');
+    else if (f.kind === 'WFS') query = query.not('computerName', 'ilike', 'L-*').not('computerName', 'ilike', 'D-*');
     if (f.os === '11') query = query.ilike('osName', '*Windows 11*');
     else if (f.os === '10') query = query.ilike('osName', '*Windows 10*');
     else if (f.os === 'other') query = query.not('osName', 'ilike', '*Windows 10*').not('osName', 'ilike', '*Windows 11*');
@@ -368,7 +370,7 @@
     if (r.error) fail(r.error);
     return { rows: r.data || [], total: r.count || 0 };
   }
-  const EXPORT_COLS = [['Computer Serial Number', 'serialNumber'], ['Computer Name', 'computerName'], ['Computer IP Address', 'ipAddress'], ['Computer Current User Name', 'currentUser'], ['Computer Current User Display Name', 'currentUserDisplayName'], ['Computer AD Path', 'adPath'], ['Computer MAC Address', 'macAddress'], ['Computer Model', 'model'], ['Computer Manufacturer', 'manufacturer'], ['Computer O/S', 'os'], ['Computer SP / Release', 'osRelease'], ['Computer Online', 'online'], ['Computer Successful Scan Date', 'lastScan'], ['Computer AD Last Logon', 'adLastLogon'], ['Computer O/S Name', 'osName'], ['Computer Memory', 'ram'], ['Computer TPM State', 'tpmState'], ['Computer TPM Version', 'tpmVersion'], ['Status', 'status'], ['Last Seen In Report', 'lastSeenInReport'], ['First Seen', 'firstSeen']];
+  const EXPORT_COLS = [['Computer Serial Number', 'serialNumber'], ['Computer Name', 'computerName'], ['Computer IP Address', 'ipAddress'], ['Computer Current User Name', 'currentUser'], ['Computer Current User Display Name', 'currentUserDisplayName'], ['Computer AD Path', 'adPath'], ['Computer MAC Address', 'macAddress'], ['Computer Model', 'model'], ['Computer Manufacturer', 'manufacturer'], ['Computer O/S', 'os'], ['Computer SP / Release', 'osRelease'], ['Computer Online', 'online'], ['Computer Successful Scan Date', 'lastScan'], ['Computer AD Last Logon', 'adLastLogon'], ['Computer O/S Name', 'osName'], ['Computer Memory', 'ram'], ['Computer TPM State', 'tpmState'], ['Computer TPM Version', 'tpmVersion'], ['Device Type', '_kind'], ['Status', 'status'], ['Last Seen In Report', 'lastSeenInReport'], ['First Seen', 'firstSeen']];
   async function apiExportDevices(token, text, status, format, filt) {
     const u = await need(INV);
     format = ['csv', 'xlsx', 'xls'].indexOf(format) >= 0 ? format : 'csv';
@@ -378,6 +380,7 @@
       rows.push(...part);
       if (part.length < 1000) break;
     }
+    rows.forEach(d => { d._kind = /^[LD]-/i.test(String(d.computerName || '')) ? 'WFH' : 'WFS'; });
     const aoa = [EXPORT_COLS.map(c => c[0])].concat(rows.map(d => EXPORT_COLS.map(c => d[c[1]] == null ? '' : String(d[c[1]]))));
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '_');
     const name = 'Computer_Inventory_' + stamp + '.' + format;
