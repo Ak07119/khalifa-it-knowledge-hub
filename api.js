@@ -343,6 +343,17 @@
     await q(sb.rpc('kh_admin_set_device_status', { p_serial: serial, p_status: status }));
     return true;
   }
+  async function apiSearchDevices(token, text, status, offset, limit) {
+    await need(INV);
+    offset = Math.max(0, Number(offset) || 0); limit = Math.min(500, Math.max(1, Number(limit) || 100));
+    let query = sb.from('devices').select('*', { count: 'exact' }).order('computerName').order('serialNumber').range(offset, offset + limit - 1);
+    if (status === 'ACTIVE' || status === 'MISSING' || status === 'RETIRED') query = query.eq('status', status);
+    const terms = String(text || '').replace(/[,()*%\\"]/g, ' ').trim().split(/\s+/).filter(Boolean).slice(0, 6);
+    for (const t of terms) query = query.or(['serialNumber', 'computerName', 'model', 'currentUser', 'currentUserDisplayName', 'ipAddress', 'manufacturer'].map(c => c + '.ilike.*' + t + '*').join(','));
+    const r = await query;
+    if (r.error) fail(r.error);
+    return { rows: r.data || [], total: r.count || 0 };
+  }
   async function apiListDevices(token, text, status) {
     await need(INV);
     let query = sb.from('devices').select('*').order('computerName').limit(250);
@@ -676,7 +687,7 @@
   // ---------------------------------------------------------------- dispatcher
   const API = {
     apiLogin, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
-    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiDeviceCounts, apiSetDeviceStatus,
+    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiDeviceCounts, apiSetDeviceStatus,
     apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminRules, apiAdminHistory,
     apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
     apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto,
