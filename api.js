@@ -468,6 +468,28 @@
     await audit('PDQ_RULE_DELETE', 'PDQRule', id, { name: rows[0].name });
     return true;
   }
+  async function apiScanState() {
+    await need(['ADMIN']);
+    return q(sb.rpc('kh_scan_state'));
+  }
+  async function apiSaveScanSettings(token, s) {
+    await need(['ADMIN']);
+    return q(sb.rpc('kh_save_scan_settings', {
+      p_mode: s.mode, p_interval: s.intervalMinutes == null ? null : Number(s.intervalMinutes),
+      p_daily: s.dailyTime || null, p_once: s.onceAt || null, p_lookback: Number(s.lookbackDays)
+    }));
+  }
+  async function apiNotifications() {
+    await need(['ADMIN']);
+    const items = await q(sb.from('notifications').select('*').order('createdAt', { ascending: false }).order('id', { ascending: false }).limit(30));
+    const { count } = await sb.from('notifications').select('id', { count: 'exact', head: true }).is('readAt', null);
+    return { items, unread: count || 0 };
+  }
+  async function apiMarkNotificationsRead() {
+    await need(['ADMIN']);
+    await q(sb.from('notifications').update({ readAt: nowIso() }).is('readAt', null).select('id'));
+    return true;
+  }
   async function apiRunEmailScan() {
     await need(['ADMIN']);
     const res = await invokeFn('gmail-intake', { manual: true });
@@ -656,7 +678,7 @@
     apiLogin, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
     apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiDeviceCounts, apiSetDeviceStatus,
     apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminRules, apiAdminHistory,
-    apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiSaveProfile,
+    apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
     apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto,
     apiPreviewManualImport, apiRunManualImport, apiContinueManualImport, apiGetActiveManualImport,
     apiSaveLogo, apiGetLogo, apiGetBitLocker

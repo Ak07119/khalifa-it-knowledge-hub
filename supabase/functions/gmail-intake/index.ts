@@ -180,15 +180,30 @@ Deno.serve(async (req: Request) => {
       if (!prof || !prof.active || prof.mustChangePassword || prof.role !== "ADMIN") return json({ error: "Insufficient permissions." }, 403);
     }
 
+    const reqBody: any = await req.json().catch(() => ({}));
+    let lookbackDays = 14;
+    if (reqBody?.scheduled) {
+      // scheduled run: claim this slot and set the next scan time (kept in Settings > Automation)
+      const { data: cl } = await admin.rpc("kh_scan_claim");
+      if (cl?.lookbackDays) lookbackDays = Number(cl.lookbackDays);
+    } else {
+      const { data: lb } = await admin.from("settings").select("value").eq("key", "scan_lookback_days").maybeSingle();
+      const n = Number(lb?.value); if (n >= 1 && n <= 90) lookbackDays = n;
+    }
+
     const { data: rules, error: rulesErr } = await admin.from("pdq_rules").select("*").eq("enabled", true);
     if (rulesErr) throw new Error(rulesErr.message);
-    const summary = { scannedThreads: 0, matchedAttachments: 0, processed: 0, skipped: 0, errors: 0, remaining: 0, message: "" };
-    if (!rules || !rules.length) return json({ ...summary, message: "No enabled email rules." });
+    const summary: any = { scannedThreads: 0, matchedAttachments: 0, processed: 0, skipped: 0, errors: 0, remaining: 0, message: "", imported: [] as any[], failed: [] as string[] };
+    if (!rules || !rules.length) {
+      summary.message = "No enabled email rules.";
+      await admin.rpc("kh_scan_finish", { p_summary: { ...summary, imported: [], failed: [], manual: !reqBody?.scheduled } });
+      return json(summary);
+    }
 
     const token = await accessToken();
     const senders = [...new Set(rules.map((r: any) => String(r.sender || "").trim().replace(/[^\w.@+-]/g, "")).filter(Boolean))];
     const anySender = rules.some((r: any) => !String(r.sender || "").trim());
-    let gq = "newer_than:14d has:attachment";
+    let gq = `newer_than:${lookbackDays}d has:attachment`;
     if (!anySender && senders.length) gq += " from:(" + senders.join(" OR ") + ")";
     const list = await gmail(token, "messages?" + new URLSearchParams({ q: gq, maxResults: "50" }));
     const ids: string[] = (list.messages || []).map((m: any) => m.id);
@@ -246,10 +261,12 @@ Deno.serve(async (req: Request) => {
           await admin.rpc("kh_audit", { p_action: "PDQ_ATTACHMENT_PROCESSED", p_type: "Attachment", p_id: att.filename,
             p_details: { status, ruleId: rule.ruleId, merged, exceptions } });
           summary.processed++;
+          if (status !== "ARCHIVED_ONLY") summary.imported.push({ file: att.filename, family: rule.reportFamily, rows: read, merged, exceptions });
           processed.add(id + "|" + key);
         } catch (e) {
           summary.errors++;
           const reason = String((e as Error)?.message ?? e);
+          summary.failed.push(att.filename + ": " + reason.slice(0, 120));
           await admin.from("import_exceptions").insert({ messageId: id, attachmentName: att.filename, reportFamily: rule.reportFamily, reason });
           await admin.from("processed_emails").upsert({ messageId: id, attachmentKey: key, status: "ERROR", ruleId: rule.ruleId, attachmentName: att.filename });
           await admin.from("import_history").insert({
@@ -260,6 +277,20 @@ Deno.serve(async (req: Request) => {
       }
     }
     if (summary.remaining) summary.message = "Time budget reached; the remaining attachments will be picked up on the next run.";
+    const manual = !reqBody?.scheduled;
+    await admin.rpc("kh_scan_finish", { p_summary: { ...summary, manual }, p_retry: !!summary.remaining && !manual });
+    if (summary.imported.length) {
+      const rowsTotal = summary.imported.reduce((a: number, x: any) => a + (x.rows || 0), 0);
+      await admin.rpc("kh_notify", {
+        p_kind: "IMPORT",
+        p_title: summary.imported.length === 1 ? "Report updated from email" : `${summary.imported.length} reports updated from email`,
+        p_body: summary.imported.map((x: any) => `${x.file} (${x.family}, ${x.rows} rows)`).join("\n") + (summary.errors ? `\n${summary.errors} attachment(s) failed.` : ""),
+        p_data: { imported: summary.imported, rowsTotal, manual },
+      });
+    } else if (summary.errors) {
+      await admin.rpc("kh_notify", { p_kind: "ERROR", p_title: "Mailbox scan finished with errors",
+        p_body: summary.failed.slice(0, 5).join("\n"), p_data: { manual } });
+    }
     return json(summary);
   } catch (e) {
     return json({ error: String((e as Error)?.message ?? e) }, 500);

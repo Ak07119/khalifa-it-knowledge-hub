@@ -869,3 +869,9 @@ create policy device_history_read on public.device_history for select to authent
 -- Trigger kh_device_track (BEFORE INSERT/UPDATE on devices): logs FIRST_SEEN / CHANGE / RETURNED and sets lastSeenInReport.
 -- RPCs: kh_now(), kh_mark_missing(run_started, min_ratio=0.8) [guarded], kh_admin_set_device_status(serial,status), kh_device_counts().
 -- Full definitions live in the Supabase project (see migrations list).
+
+-- ============ Scan schedule & notifications (migration scan_schedule_and_notifications) ============
+-- settings keys: scan_mode (INTERVAL|DAILY|ONCE|OFF), scan_interval_minutes, scan_daily_time (Cairo), scan_once_at,
+--   scan_lookback_days, scan_next_at, scan_last_at, scan_last_summary
+-- table notifications (admin read/update); RPCs kh_scan_state, kh_save_scan_settings, kh_scan_claim, kh_scan_finish, kh_notify, kh_scan_due
+-- pg_cron job 'gmail-intake-due' runs every 5 minutes and calls the Edge Function only when kh_scan_due() is true.
