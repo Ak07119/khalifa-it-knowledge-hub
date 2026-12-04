@@ -375,6 +375,8 @@
     else if (f.scan === 'week') query = query.gte('lastScan', ago(168));
     else if (f.scan === 'stale') query = query.lt('lastScan', ago(168)).neq('lastScan', '');
     else if (f.scan === 'none') query = query.eq('lastScan', '');
+    if (f.bl === 'yes') query = query.eq('hasBitlocker', true);
+    else if (f.bl === 'no') query = query.eq('hasBitlocker', false);
     if (f.tpm === 'ready') query = query.ilike('tpmState', 'ready');
     else if (f.tpm === 'notready') query = query.neq('tpmState', '').not('tpmState', 'ilike', 'ready');
     else if (f.tpm === 'unknown') query = query.eq('tpmState', '');
