@@ -366,6 +366,7 @@
     else if (f.health === 'ok') query = query.eq('diskAttention', false);
     if (f.maker) query = query.eq('manufacturer', String(f.maker).slice(0, 80));
     if (f.model) query = query.eq('model', String(f.model).slice(0, 120));
+    if (f.rel) query = query.eq('osRelease', String(f.rel).slice(0, 40));
     if (f.os === '11') query = query.ilike('osName', '*Windows 11*');
     else if (f.os === '10') query = query.ilike('osName', '*Windows 10*');
     else if (f.os === 'other') query = query.not('osName', 'ilike', '*Windows 10*').not('osName', 'ilike', '*Windows 11*');
