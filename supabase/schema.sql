@@ -875,3 +875,14 @@ create policy device_history_read on public.device_history for select to authent
 --   scan_lookback_days, scan_next_at, scan_last_at, scan_last_summary
 -- table notifications (admin read/update); RPCs kh_scan_state, kh_save_scan_settings, kh_scan_claim, kh_scan_finish, kh_notify, kh_scan_due
 -- pg_cron job 'gmail-intake-due' runs every 5 minutes and calls the Edge Function only when kh_scan_due() is true.
+
+-- ---------------------------------------------------------------------------
+-- Disk report merge (applied via migrations disk_report_schema_view_rules, kh_import_disk_merge)
+--  * disks: + "typeInferred" boolean, + "pdqDiskId" text
+--  * kh_import_disk(p_msg, p_source): DISK family import. Matches an existing disk by normalized serial,
+--    then by prefix, then pairs NVMe hex ids 1:1 per device; skips size-0 (USB) rows; infers type from
+--    the model when PDQ says Not Available/Unspecified; keeps CrystalDiskInfo serial as diskSerial.
+--  * kh_import_batch: DISK branch now calls kh_import_disk.
+--  * devices_v: hasSsd/hasHdd also use physicalType; diskAttention also flags smartStatus Pred Fail.
+--  * pdq_rules: new DISK rule for "Hard Disk serial number reports not short by Group"; DISK_HEALTH
+--    regex excludes "serial number reports".
