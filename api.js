@@ -443,7 +443,7 @@
     return q(sb.rpc('kh_usage'));
   }
   async function apiNoSerialList(token, text, offset, limit) {
-    await need(['ADMIN','CONTRIBUTOR','VIEWER']);
+    await need(INV);
     let qy = sb.from('devices_no_serial').select('*', { count: 'exact' }).order('computerName').range(offset || 0, (offset || 0) + (limit || 100) - 1);
     const t = String(text || '').trim().replace(/[%,()]/g, ' ');
     if (t) qy = qy.or(['computerName','currentUser','currentUserDisplayName','model','ipAddress','macAddress'].map(c => c + '.ilike.%' + t + '%').join(','));
