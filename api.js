@@ -515,7 +515,8 @@
       if (!row) throw new Error('Device not found');
       let adStale = null;
       try { adStale = await q(sb.from('ad_stale_v').select('status,firstListed,lastListed,adPath').eq('computerKey', key).eq('status', 'LISTED').maybeSingle()); } catch (e) { adStale = null; }
-      return { device: Object.assign({}, row, { serialNumber: '', status: 'ACTIVE', noSerial: true }), disks: [], apps: [], bitlocker: [], bitlockerRestricted: true, driveSpace: [], windows: [], history: [], adStale };
+      const nsApps = await fetchAll(() => sb.from('software').select('*').eq('serialNumber', serial).eq('presentInLatest', true).order('name'));
+      return { device: Object.assign({}, row, { serialNumber: '', status: 'ACTIVE', noSerial: true }), disks: [], apps: nsApps, bitlocker: [], bitlockerRestricted: true, driveSpace: [], windows: [], history: [], adStale };
     }
     const device = await q(sb.from('devices').select('*').eq('serialNumber', serial).maybeSingle());
     if (!device) throw new Error('Device not found');
@@ -762,7 +763,7 @@
     const bytes = b64ToBytes(b64);
     if (bytes.length > 10 * 1024 * 1024) throw new Error('Import file exceeds 10 MB.');
     const grid = await parseGrid(bytes, fileName);
-    const hr = (family === 'APPLICATIONS_GROUPED' || family === 'APPLICATIONS') ? 0 : Math.max(1, Number(headerRow || 1));
+    const hr = family === 'APPLICATIONS_GROUPED' ? 0 : Math.max(1, Number(headerRow || 1));
     const job = {
       jobId: uuid(), sourceName: fileName, family, hr, map: buildMap(map), grid,
       heads: hr > 0 ? (grid[hr - 1] || []).map(x => String(x || '').trim()) : [],
@@ -800,8 +801,8 @@
     if (j.busy) throw new Error('Another import batch is running. Please wait and retry.');
     j.busy = true;
     try {
-      const grouped = j.family === 'APPLICATIONS_GROUPED' || j.family === 'APPLICATIONS';
-      const size = grouped ? 1000 : 400;
+      const grouped = j.family === 'APPLICATIONS_GROUPED';
+      const size = (grouped || j.family === 'APPLICATIONS') ? 1000 : 400;
       const start = j.hr + j.pos;
       const end = Math.min(j.grid.length, start + size);
       const rows = [];
@@ -814,9 +815,7 @@
           if (normHeader(first) === 'name') continue;
           if (first && row.slice(1).every(v => v === '' || v == null)) { group = first; continue; }
           if (!first) continue;
-          rows.push(j.family === 'APPLICATIONS'
-            ? { serialNumber: group, name: first, version: row[1] || '', scanDate: row[2] || '' }
-            : { computerName: group, name: first, version: row[1] || '', scanDate: row[2] || '' });
+          rows.push({ computerName: group, name: first, version: row[1] || '', scanDate: row[2] || '' });
         } else {
           rows.push(mapRow(j.heads, row, j.map));
         }
