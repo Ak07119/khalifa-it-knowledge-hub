@@ -382,6 +382,8 @@
     if (f.tpm === 'ready') query = query.ilike('tpmState', 'ready');
     else if (f.tpm === 'notready') query = query.neq('tpmState', '').not('tpmState', 'ilike', 'ready');
     else if (f.tpm === 'unknown') query = query.eq('tpmState', '');
+    if (f.cat === 'GROUP' || f.cat === 'NON_GROUP' || f.cat === 'HQ' || f.cat === 'IT') query = query.eq('devCategory', f.cat);
+    else if (f.cat === 'none') query = query.eq('devCategory', '');
     if (f.vpn === 'yes') query = query.eq('vpnCert', 'YES');
     else if (f.vpn === 'no') query = query.eq('vpnCert', 'NO');
     else if (f.vpn === 'unknown') query = query.eq('vpnCert', '');
@@ -394,7 +396,7 @@
     if (r.error) fail(r.error);
     return { rows: r.data || [], total: r.count || 0 };
   }
-  const EXPORT_COLS = [['Computer Serial Number', 'serialNumber'], ['Computer Name', 'computerName'], ['Computer IP Address', 'ipAddress'], ['Computer Current User Name', 'currentUser'], ['Computer Current User Display Name', 'currentUserDisplayName'], ['Computer AD Path', 'adPath'], ['Computer MAC Address', 'macAddress'], ['Computer Model', 'model'], ['Computer Manufacturer', 'manufacturer'], ['Computer O/S', 'os'], ['Computer SP / Release', 'osRelease'], ['Computer Online', 'online'], ['Computer Successful Scan Date', 'lastScan'], ['Computer AD Last Logon', 'adLastLogon'], ['Computer O/S Name', 'osName'], ['Computer Memory', 'ram'], ['Disk Type', '_disk'], ['Computer TPM State', 'tpmState'], ['Computer TPM Version', 'tpmVersion'], ['VPN TPM Certificate', '_vpn'], ['VPN Certificate Expires', 'vpnCertExpires'], ['Device Type', '_kind'], ['Status', 'status'], ['Last Seen In Report', 'lastSeenInReport'], ['First Seen', 'firstSeen']];
+  const EXPORT_COLS = [['Computer Serial Number', 'serialNumber'], ['Computer Name', 'computerName'], ['Computer IP Address', 'ipAddress'], ['Computer Current User Name', 'currentUser'], ['Computer Current User Display Name', 'currentUserDisplayName'], ['Computer AD Path', 'adPath'], ['Computer MAC Address', 'macAddress'], ['Computer Model', 'model'], ['Computer Manufacturer', 'manufacturer'], ['Computer O/S', 'os'], ['Computer SP / Release', 'osRelease'], ['Computer Online', 'online'], ['Computer Successful Scan Date', 'lastScan'], ['Computer AD Last Logon', 'adLastLogon'], ['Computer O/S Name', 'osName'], ['Computer Memory', 'ram'], ['Disk Type', '_disk'], ['Computer TPM State', 'tpmState'], ['Computer TPM Version', 'tpmVersion'], ['Category', '_cat'], ['Account / Department Code', 'devCode'], ['Account / Department', 'devCategoryLabel'], ['VPN TPM Certificate', '_vpn'], ['VPN Certificate Expires', 'vpnCertExpires'], ['Device Type', '_kind'], ['Status', 'status'], ['Last Seen In Report', 'lastSeenInReport'], ['First Seen', 'firstSeen']];
   async function apiExportDevices(token, text, status, format, filt) {
     const u = await need(INV);
     format = ['csv', 'xlsx', 'xls'].indexOf(format) >= 0 ? format : 'csv';
@@ -405,6 +407,7 @@
       if (part.length < 1000) break;
     }
     rows.forEach(d => { d._kind = /^[LD]-/i.test(String(d.computerName || '')) ? 'WFH' : 'WFS'; });
+    rows.forEach(d => { d._cat = ({ GROUP: 'Group', NON_GROUP: 'Non-Group', HQ: 'HQ', IT: 'IT' })[d.devCategory] || ''; });
     rows.forEach(d => { d._vpn = d.vpnCert === 'YES' ? 'Yes' : d.vpnCert === 'NO' ? 'No' : ''; });
     rows.forEach(d => { d._disk = d.hasSsd && d.hasHdd ? 'SSD+HDD' : d.hasSsd ? 'SSD' : d.hasHdd ? 'HDD' : ''; });
     const aoa = [EXPORT_COLS.map(c => c[0])].concat(rows.map(d => EXPORT_COLS.map(c => d[c[1]] == null ? '' : String(d[c[1]]))));
@@ -450,7 +453,7 @@
   }
   async function apiNoSerialList(token, text, offset, limit) {
     await need(INV);
-    let qy = sb.from('devices_no_serial').select('*', { count: 'exact' }).order('computerName').range(offset || 0, (offset || 0) + (limit || 100) - 1);
+    let qy = sb.from('devices_no_serial_v').select('*', { count: 'exact' }).order('computerName').range(offset || 0, (offset || 0) + (limit || 100) - 1);
     const t = String(text || '').trim().replace(/[%,()]/g, ' ');
     if (t) qy = qy.or(['computerName','currentUser','currentUserDisplayName','model','ipAddress','macAddress'].map(c => c + '.ilike.%' + t + '%').join(','));
     const { data, error, count } = await qy;
@@ -515,7 +518,7 @@
     const u = await need(INV);
     if (String(serial).startsWith('nosn:')) {
       const key = String(serial).slice(5);
-      const row = await q(sb.from('devices_no_serial').select('*').eq('computerKey', key).maybeSingle());
+      const row = await q(sb.from('devices_no_serial_v').select('*').eq('computerKey', key).maybeSingle());
       if (!row) throw new Error('Device not found');
       let adStale = null;
       try { adStale = await q(sb.from('ad_stale_v').select('status,firstListed,lastListed,adPath').eq('computerKey', key).eq('status', 'LISTED').maybeSingle()); } catch (e) { adStale = null; }
@@ -524,6 +527,7 @@
     }
     const device = await q(sb.from('devices').select('*').eq('serialNumber', serial).maybeSingle());
     if (!device) throw new Error('Device not found');
+    try { const cat = await q(sb.from('devices_v').select('devCode,devCategory,devCategoryLabel').eq('serialNumber', serial).maybeSingle()); if (cat) Object.assign(device, cat); } catch (e) { /* category is optional */ }
     const isAdmin = u.role === 'ADMIN';
     const [disks, apps, bitlocker, driveSpace, windows, history] = await Promise.all([
       q(sb.from('disks').select('*').eq('serialNumber', serial)),
