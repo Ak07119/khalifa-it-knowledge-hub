@@ -22,6 +22,7 @@ const json = (body: unknown, status = 200) =>
 const TIME_BUDGET_MS = 110_000; // stay under the Edge Function wall-clock limit; the next run continues
 const IMPORTABLE = ["csv", "xls", "xlsx"];
 const BATCH = 500;
+const CHUNK_ROWS = 50_000; // APPLICATIONS (very large) reports are imported in slices of this many rows per invocation (Edge CPU limit)
 
 // ---------------------------------------------------------------- helpers (mirror api.js)
 const ext = (n: string) => String(n || "").split(".").pop()!.toLowerCase();
@@ -96,12 +97,12 @@ function collectAttachments(part: any, out: any[]) {
 }
 
 // Default column maps (used when a rule has an empty column map)
-const DEFAULT_MAPS: Record<string, Record<string,string>> = {"MASTER":{"Computer Serial Number":"serialNumber","Computer Name":"computerName","Computer IP Address":"ipAddress","Computer Current User Name":"currentUser","Computer Current User Display Name":"currentUserDisplayName","Computer AD Path":"adPath","Computer MAC Address":"macAddress","Computer Model":"model","Computer Manufacturer":"manufacturer","Computer O/S":"os","Computer SP / Release":"osRelease","Computer Online":"online","Computer Successful Scan Date":"lastScan","Computer AD Last Logon":"adLastLogon","Computer O/S Name":"osName","Computer Memory":"ram","Computer TPM State":"tpmState","Computer TPM Version":"tpmVersion","Computer O/S Architecture":"osArchitecture"},"BITLOCKER":{"Computer Serial Number":"serialNumber","Computer Name":"computerName","Computer Current User Name":"currentUser","Computer Current User Display Name":"displayName","PowerShell (Bitlocker Recovery Password) KeyProtectorId":"keyProtectorId","PowerShell (Bitlocker Recovery Password) RecoveryPassword":"recoveryPassword","Computer Successful Scan Date":"scanDate"},"DISK":{"Computer Serial Number":"serialNumber","Computer Name":"computerName","Disk Drive Physical Disk Type":"physicalType","Disk Drive Model":"model","Disk Drive Serial Number":"diskSerial","Disk Drive Size GB":"sizeGB","Disk Drive SMART Status":"smartStatus","Computer Successful Scan Date":"lastScan"},"DISK_HEALTH":{"Computer Serial Number":"serialNumber","Computer Name":"computerName","PowerShell (Disk Health Percentage) Model":"model","PowerShell (Disk Health Percentage) Serial":"diskSerial","PowerShell (Disk Health Percentage) Health":"health","PowerShell (Disk Health Percentage) Temp":"temperature","PowerShell (Disk Health Percentage) Letter":"driveLetter","Computer Successful Scan Date":"lastScan"},"WINDOWS_KEY":{"Computer Serial Number":"serialNumber","Computer Name":"computerName","Computer O/S Name":"osName","Computer SP / Release":"release","Computer O/S Architecture":"architecture","PowerShell (Get insatlled windows key) String":"installedKeyText","Computer Successful Scan Date":"scanDate"},"DRIVE_SPACE":{"Computer Name":"computerName","Computer Successful Scan Date":"scanDate","Logical Disk Device":"driveLetter","Logical Disk Size GB":"totalGB","Logical Disk Free Space GB":"freeGB","Logical Disk Free %":"freePercent"},"APPLICATIONS_GROUPED":{},"ARCHIVE_ONLY":{}};
+const DEFAULT_MAPS: Record<string, Record<string,string>> = {"MASTER":{"Computer Serial Number":"serialNumber","Computer Name":"computerName","Computer IP Address":"ipAddress","Computer Current User Name":"currentUser","Computer Current User Display Name":"currentUserDisplayName","Computer AD Path":"adPath","Computer MAC Address":"macAddress","Computer Model":"model","Computer Manufacturer":"manufacturer","Computer O/S":"os","Computer SP / Release":"osRelease","Computer Online":"online","Computer Successful Scan Date":"lastScan","Computer AD Last Logon":"adLastLogon","Computer O/S Name":"osName","Computer Memory":"ram","Computer TPM State":"tpmState","Computer TPM Version":"tpmVersion","Computer O/S Architecture":"osArchitecture"},"BITLOCKER":{"Computer Serial Number":"serialNumber","Computer Name":"computerName","Computer Current User Name":"currentUser","Computer Current User Display Name":"displayName","PowerShell (Bitlocker Recovery Password) KeyProtectorId":"keyProtectorId","PowerShell (Bitlocker Recovery Password) RecoveryPassword":"recoveryPassword","Computer Successful Scan Date":"scanDate"},"DISK":{"Computer Serial Number":"serialNumber","Computer Name":"computerName","Disk Drive Physical Disk Type":"physicalType","Disk Drive Model":"model","Disk Drive Serial Number":"diskSerial","Disk Drive Size GB":"sizeGB","Disk Drive SMART Status":"smartStatus","Computer Successful Scan Date":"lastScan"},"DISK_HEALTH":{"Computer Serial Number":"serialNumber","Computer Name":"computerName","PowerShell (Disk Health Percentage) Model":"model","PowerShell (Disk Health Percentage) Serial":"diskSerial","PowerShell (Disk Health Percentage) Health":"health","PowerShell (Disk Health Percentage) Temp":"temperature","PowerShell (Disk Health Percentage) Letter":"driveLetter","Computer Successful Scan Date":"lastScan"},"WINDOWS_KEY":{"Computer Serial Number":"serialNumber","Computer Name":"computerName","Computer O/S Name":"osName","Computer SP / Release":"release","Computer O/S Architecture":"architecture","PowerShell (Get insatlled windows key) String":"installedKeyText","Computer Successful Scan Date":"scanDate"},"DRIVE_SPACE":{"Computer Name":"computerName","Computer Successful Scan Date":"scanDate","Logical Disk Device":"driveLetter","Logical Disk Size GB":"totalGB","Logical Disk Free Space GB":"freeGB","Logical Disk Free %":"freePercent"},"APPLICATIONS_GROUPED":{},"APPLICATIONS":{"Computer Name":"computerName","Name":"name","Computer Serial Number":"serialNumber","Application Version":"version","Computer Successful Scan Date":"scanDate"},"ARCHIVE_ONLY":{}};
 
 // ---------------------------------------------------------------- import
-async function importRows(admin: any, rule: any, grid: AsyncIterable<string[]> | Iterable<string[]>, source: string, msgId: string) {
+async function importRows(admin: any, rule: any, grid: AsyncIterable<string[]> | Iterable<string[]>, source: string, msgId: string, maxRows = 0) {
   const family = rule.reportFamily;
-  let added = 0, updated = 0, exceptions = 0, read = 0;
+  let added = 0, updated = 0, exceptions = 0, read = 0, done = true, nextRow = 0;
   let runStart: string | null = null;
   if (family === "MASTER") { const t = await admin.rpc("kh_now"); runStart = t.data || null; }
   const flush = async (rows: any[]) => {
@@ -132,18 +133,21 @@ async function importRows(admin: any, rule: any, grid: AsyncIterable<string[]> |
     }
   } else {
     const hr = Math.max(1, Number(rule.headerRow || 1));
-    let heads: string[] = [], idx = 0;
+    let heads: string[] = [], cols: (string | undefined)[] = [], idx = 0;
+    const batchSize = maxRows > 0 ? 1000 : BATCH;
     for await (const row of grid) {
       idx++;
       if (idx < hr) continue;
-      if (idx === hr) { heads = (row || []).map((x) => String(x || "").trim()); continue; }
+      if (idx === hr) { heads = (row || []).map((x) => String(x || "").trim()); cols = heads.map((h) => map[normHeader(h)]); continue; }
       if (rowEmpty(row)) continue;
       read++;
       const o: Record<string, string> = {};
-      heads.forEach((h, c) => { const d = map[normHeader(h)]; if (d) o[d] = row[c] == null ? "" : row[c]; });
+      for (let c = 0; c < cols.length; c++) { const d = cols[c]; if (d) o[d] = row[c] == null ? "" : row[c]; }
       rows.push(o);
-      if (rows.length >= BATCH) { await flush(rows); rows = []; }
+      if (rows.length >= batchSize) { await flush(rows); rows = []; }
+      if (maxRows > 0 && read >= maxRows) { done = false; nextRow = idx; break; }
     }
+    if (done) nextRow = idx;
   }
   await flush(rows);
   if (family === "MASTER" && runStart) {
@@ -151,7 +155,7 @@ async function importRows(admin: any, rule: any, grid: AsyncIterable<string[]> |
     const { error } = await admin.rpc("kh_mark_missing", { p_run_started: runStart });
     if (error) console.error("kh_mark_missing failed:", error.message);
   }
-  return { read, merged: added + updated, exceptions };
+  return { read, merged: added + updated, exceptions, done, nextRow };
 }
 
 // ---------------------------------------------------------------- main
@@ -210,9 +214,12 @@ Deno.serve(async (req: Request) => {
     summary.scannedThreads = ids.length;
 
     const { data: done } = ids.length
-      ? await admin.from("processed_emails").select("messageId,attachmentKey,status").in("messageId", ids)
+      ? await admin.from("processed_emails").select("messageId,attachmentKey,status,nextRow").in("messageId", ids)
       : { data: [] as any[] };
-    const processed = new Set((done || []).filter((r: any) => r.status !== "ERROR").map((r: any) => r.messageId + "|" + r.attachmentKey));
+    const processed = new Set((done || []).filter((r: any) => r.status !== "ERROR" && r.status !== "PARTIAL").map((r: any) => r.messageId + "|" + r.attachmentKey));
+    const partial = new Map<string, number>(); // large reports imported in slices: next row to import
+    for (const r of (done || [])) if (r.status === "PARTIAL") partial.set(r.messageId + "|" + r.attachmentKey, Number(r.nextRow || 0));
+    let needChain = false, heavyDone = false;
 
     const seen = new Set<string>(); // newest-first: one import per rule+file name (snapshot reports)
     for (const id of ids) {
@@ -236,22 +243,34 @@ Deno.serve(async (req: Request) => {
         }
         if (snapshot) seen.add(group);
         if (Date.now() - started > TIME_BUDGET_MS) { summary.remaining++; continue; }
+        const chunked = rule.reportFamily === "APPLICATIONS" && ext(att.filename) === "xlsx";
+        // a big report needs the whole CPU budget of an invocation: run it alone, defer the rest to the next one
+        if (heavyDone || (chunked && (summary.processed + summary.errors) > 0)) { summary.remaining++; needChain = true; continue; }
         summary.matchedAttachments++;
 
         let status = "ARCHIVED_ONLY", read = 0, merged = 0, exceptions = 0, storagePath = "";
+        const startRow = chunked ? (partial.get(id + "|" + key) || 0) : 0;
         try {
           const a = await gmail(token, `messages/${id}/attachments/${att.attachmentId}`);
           const bytes = b64urlToBytes(a.data);
           const stamp = new Date(Number(msg.internalDate || Date.now())).toISOString().replace(/[-:]/g, "").replace("T", "_").slice(0, 15);
           storagePath = `email/${stamp}_${id}_${att.filename.replace(/[^\w.\-]+/g, "_")}`;
-          const up = await admin.storage.from("pdq-archive").upload(storagePath, bytes, { upsert: true });
-          if (up.error) throw new Error("Archive upload failed: " + up.error.message);
+          if (startRow === 0) {
+            const up = await admin.storage.from("pdq-archive").upload(storagePath, bytes, { upsert: true });
+            if (up.error) throw new Error("Archive upload failed: " + up.error.message);
+          }
 
           if (rule.reportFamily !== "ARCHIVE_ONLY" && IMPORTABLE.includes(ext(att.filename))) {
-            const grid = ext(att.filename) === "xlsx" ? xlsxRows(bytes) : parseGrid(bytes, att.filename);
-            const r = await importRows(admin, rule, grid, att.filename, id);
-            read = r.read; merged = r.merged; exceptions = r.exceptions;
+            const grid = ext(att.filename) === "xlsx" ? (startRow > 0 ? xlsxRows(bytes, 2, startRow) : xlsxRows(bytes)) : parseGrid(bytes, att.filename);
+            const r = await importRows(admin, rule, grid, att.filename, id, chunked ? CHUNK_ROWS : 0);
+            if (chunked && !r.done) {
+              await admin.from("processed_emails").upsert({ messageId: id, attachmentKey: key, status: "PARTIAL", nextRow: r.nextRow, ruleId: rule.ruleId, attachmentName: att.filename });
+              summary.remaining++; needChain = true; heavyDone = true;
+              continue;
+            }
+            read = chunked ? r.nextRow : r.read; merged = r.merged; exceptions = r.exceptions;
             status = exceptions ? "IMPORTED_WITH_EXCEPTIONS" : "IMPORTED";
+            if (chunked) heavyDone = true;
           }
           await admin.from("processed_emails").upsert({ messageId: id, attachmentKey: key, status, ruleId: rule.ruleId, attachmentName: att.filename });
           await admin.from("import_history").insert({
@@ -290,6 +309,14 @@ Deno.serve(async (req: Request) => {
     } else if (summary.errors) {
       await admin.rpc("kh_notify", { p_kind: "ERROR", p_title: "Mailbox scan finished with errors",
         p_body: summary.failed.slice(0, 5).join("\n"), p_data: { manual } });
+    }
+    if (needChain && cronSecret && Number(reqBody?.chain || 0) < 12) {
+      // continue the next slice of a large report in a fresh invocation (own CPU budget)
+      const p = fetch(url + "/functions/v1/gmail-intake", {
+        method: "POST", headers: { "Content-Type": "application/json", "x-cron-secret": cronSecret },
+        body: JSON.stringify({ chain: Number(reqBody?.chain || 0) + 1 }),
+      }).catch(() => {});
+      (globalThis as any).EdgeRuntime?.waitUntil?.(p);
     }
     return json(summary);
   } catch (e) {

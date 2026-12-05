@@ -110,8 +110,11 @@ async function readSharedStrings(b: Uint8Array, z: ZEntry | undefined): Promise<
   return out;
 }
 
+const attrRe = new Map<string, RegExp>();
 function attr(s: string, name: string): string | null {
-  const m = new RegExp("\\b" + name + '="([^"]*)"').exec(s);
+  let re = attrRe.get(name);
+  if (!re) { re = new RegExp("\\b" + name + '="([^"]*)"'); attrRe.set(name, re); }
+  const m = re.exec(s);
   return m ? m[1] : null;
 }
 
@@ -153,7 +156,7 @@ function serialToIso(v: number, epoch: number): string {
 }
 
 /** Streams the rows (arrays of strings, blank rows included) of the first worksheet. */
-export async function* xlsxRows(bytes: Uint8Array): AsyncGenerator<string[]> {
+export async function* xlsxRows(bytes: Uint8Array, skipFrom = 0, skipTo = 0): AsyncGenerator<string[]> {
   const zip = readZip(bytes);
   const workbook = await readAll(bytes, zip.get("xl/workbook.xml"));
   const epoch = /<workbookPr\b[^>]*date1904="(1|true)"/.test(workbook) ? 24107 : 25569;
@@ -188,6 +191,8 @@ export async function* xlsxRows(bytes: Uint8Array): AsyncGenerator<string[]> {
     const rowNum = rn ? parseInt(rn[1]) : lastRow + 1;
     while (lastRow + 1 < rowNum) { yield []; lastRow++; }
     lastRow = rowNum;
+    // rows in [skipFrom, skipTo] are already imported: keep numbering, skip the (expensive) cell parsing
+    if (skipTo > 0 && rowNum >= skipFrom && rowNum <= skipTo) { yield []; continue; }
 
     const cells: string[] = [];
     let width = 0, nextCol = 0;
