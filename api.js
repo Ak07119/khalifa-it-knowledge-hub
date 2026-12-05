@@ -369,6 +369,8 @@
     if (f.rel) query = query.eq('osRelease', String(f.rel).slice(0, 40));
     if (f.os === '11') query = query.ilike('osName', '*Windows 11*');
     else if (f.os === '10') query = query.ilike('osName', '*Windows 10*');
+    else if (f.os === '10pro') query = query.ilike('osName', '*Windows 10 Pro');
+    else if (f.os === '10ltsc') query = query.ilike('osName', '*Windows 10*LTSC*');
     else if (f.os === 'other') query = query.not('osName', 'ilike', '*Windows 10*').not('osName', 'ilike', '*Windows 11*');
     const ago = h => new Date(Date.now() - h * 3600e3).toISOString().slice(0, 19);
     if (f.scan === 'today') query = query.gte('lastScan', ago(24));
