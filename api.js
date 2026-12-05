@@ -13,7 +13,7 @@
   const IDLE_MIN = Number(cfg.IDLE_MINUTES) || 15;
   const ALL = ['ADMIN', 'CONTRIBUTOR', 'VIEWER'];
   const INV = ALL.concat(['IT_TEAM']); // inventory-only role (read-only device data)
-  const FAMILIES = ['ARCHIVE_ONLY', 'MASTER', 'APPLICATIONS_GROUPED', 'BITLOCKER', 'DISK', 'DISK_HEALTH', 'WINDOWS_KEY', 'DRIVE_SPACE', 'AD_STALE', 'APPLICATIONS'];
+  const FAMILIES = ['ARCHIVE_ONLY', 'MASTER', 'APPLICATIONS_GROUPED', 'BITLOCKER', 'DISK', 'DISK_HEALTH', 'WINDOWS_KEY', 'DRIVE_SPACE', 'AD_STALE', 'APPLICATIONS', 'TPM_CERT'];
 
   const configured = cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY &&
     !/YOUR-PROJECT-REF|YOUR-ANON/.test(cfg.SUPABASE_URL + cfg.SUPABASE_ANON_KEY);
@@ -382,6 +382,9 @@
     if (f.tpm === 'ready') query = query.ilike('tpmState', 'ready');
     else if (f.tpm === 'notready') query = query.neq('tpmState', '').not('tpmState', 'ilike', 'ready');
     else if (f.tpm === 'unknown') query = query.eq('tpmState', '');
+    if (f.vpn === 'yes') query = query.eq('vpnCert', 'YES');
+    else if (f.vpn === 'no') query = query.eq('vpnCert', 'NO');
+    else if (f.vpn === 'unknown') query = query.eq('vpnCert', '');
     return query;
   }
   async function apiSearchDevices(token, text, status, offset, limit, filt) {
@@ -391,7 +394,7 @@
     if (r.error) fail(r.error);
     return { rows: r.data || [], total: r.count || 0 };
   }
-  const EXPORT_COLS = [['Computer Serial Number', 'serialNumber'], ['Computer Name', 'computerName'], ['Computer IP Address', 'ipAddress'], ['Computer Current User Name', 'currentUser'], ['Computer Current User Display Name', 'currentUserDisplayName'], ['Computer AD Path', 'adPath'], ['Computer MAC Address', 'macAddress'], ['Computer Model', 'model'], ['Computer Manufacturer', 'manufacturer'], ['Computer O/S', 'os'], ['Computer SP / Release', 'osRelease'], ['Computer Online', 'online'], ['Computer Successful Scan Date', 'lastScan'], ['Computer AD Last Logon', 'adLastLogon'], ['Computer O/S Name', 'osName'], ['Computer Memory', 'ram'], ['Disk Type', '_disk'], ['Computer TPM State', 'tpmState'], ['Computer TPM Version', 'tpmVersion'], ['Device Type', '_kind'], ['Status', 'status'], ['Last Seen In Report', 'lastSeenInReport'], ['First Seen', 'firstSeen']];
+  const EXPORT_COLS = [['Computer Serial Number', 'serialNumber'], ['Computer Name', 'computerName'], ['Computer IP Address', 'ipAddress'], ['Computer Current User Name', 'currentUser'], ['Computer Current User Display Name', 'currentUserDisplayName'], ['Computer AD Path', 'adPath'], ['Computer MAC Address', 'macAddress'], ['Computer Model', 'model'], ['Computer Manufacturer', 'manufacturer'], ['Computer O/S', 'os'], ['Computer SP / Release', 'osRelease'], ['Computer Online', 'online'], ['Computer Successful Scan Date', 'lastScan'], ['Computer AD Last Logon', 'adLastLogon'], ['Computer O/S Name', 'osName'], ['Computer Memory', 'ram'], ['Disk Type', '_disk'], ['Computer TPM State', 'tpmState'], ['Computer TPM Version', 'tpmVersion'], ['VPN TPM Certificate', '_vpn'], ['VPN Certificate Expires', 'vpnCertExpires'], ['Device Type', '_kind'], ['Status', 'status'], ['Last Seen In Report', 'lastSeenInReport'], ['First Seen', 'firstSeen']];
   async function apiExportDevices(token, text, status, format, filt) {
     const u = await need(INV);
     format = ['csv', 'xlsx', 'xls'].indexOf(format) >= 0 ? format : 'csv';
@@ -402,6 +405,7 @@
       if (part.length < 1000) break;
     }
     rows.forEach(d => { d._kind = /^[LD]-/i.test(String(d.computerName || '')) ? 'WFH' : 'WFS'; });
+    rows.forEach(d => { d._vpn = d.vpnCert === 'YES' ? 'Yes' : d.vpnCert === 'NO' ? 'No' : ''; });
     rows.forEach(d => { d._disk = d.hasSsd && d.hasHdd ? 'SSD+HDD' : d.hasSsd ? 'SSD' : d.hasHdd ? 'HDD' : ''; });
     const aoa = [EXPORT_COLS.map(c => c[0])].concat(rows.map(d => EXPORT_COLS.map(c => d[c[1]] == null ? '' : String(d[c[1]]))));
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '_');
