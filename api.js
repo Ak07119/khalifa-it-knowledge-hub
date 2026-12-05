@@ -509,6 +509,14 @@
   }
   async function apiGetDevice(token, serial) {
     const u = await need(INV);
+    if (String(serial).startsWith('nosn:')) {
+      const key = String(serial).slice(5);
+      const row = await q(sb.from('devices_no_serial').select('*').eq('computerKey', key).maybeSingle());
+      if (!row) throw new Error('Device not found');
+      let adStale = null;
+      try { adStale = await q(sb.from('ad_stale_v').select('status,firstListed,lastListed,adPath').eq('computerKey', key).eq('status', 'LISTED').maybeSingle()); } catch (e) { adStale = null; }
+      return { device: Object.assign({}, row, { serialNumber: '', status: 'ACTIVE', noSerial: true }), disks: [], apps: [], bitlocker: [], bitlockerRestricted: true, driveSpace: [], windows: [], history: [], adStale };
+    }
     const device = await q(sb.from('devices').select('*').eq('serialNumber', serial).maybeSingle());
     if (!device) throw new Error('Device not found');
     const isAdmin = u.role === 'ADMIN';
