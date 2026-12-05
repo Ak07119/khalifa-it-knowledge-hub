@@ -442,6 +442,15 @@
     await need(['ADMIN']);
     return q(sb.rpc('kh_usage'));
   }
+  async function apiNoSerialList(token, text, offset, limit) {
+    await need(['ADMIN','CONTRIBUTOR','VIEWER']);
+    let qy = sb.from('devices_no_serial').select('*', { count: 'exact' }).order('computerName').range(offset || 0, (offset || 0) + (limit || 100) - 1);
+    const t = String(text || '').trim().replace(/[%,()]/g, ' ');
+    if (t) qy = qy.or(['computerName','currentUser','currentUserDisplayName','model','ipAddress','macAddress'].map(c => c + '.ilike.%' + t + '%').join(','));
+    const { data, error, count } = await qy;
+    if (error) fail(error);
+    return { rows: data || [], total: count || 0 };
+  }
   async function apiAdStaleSummary() {
     await need(INV);
     return q(sb.rpc('kh_ad_stale_summary'));
@@ -819,7 +828,7 @@
   // ---------------------------------------------------------------- dispatcher
   const API = {
     apiLogin, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
-    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiDeviceCounts, apiDeviceFacets, apiSetDeviceStatus, apiUsage, apiAdStaleSummary, apiAdStaleList, apiAdStaleExport,
+    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiDeviceCounts, apiDeviceFacets, apiSetDeviceStatus, apiUsage, apiNoSerialList, apiAdStaleSummary, apiAdStaleList, apiAdStaleExport,
     apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminRules, apiAdminHistory,
     apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
     apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto,
