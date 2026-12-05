@@ -762,7 +762,7 @@
     const bytes = b64ToBytes(b64);
     if (bytes.length > 10 * 1024 * 1024) throw new Error('Import file exceeds 10 MB.');
     const grid = await parseGrid(bytes, fileName);
-    const hr = family === 'APPLICATIONS_GROUPED' ? 0 : Math.max(1, Number(headerRow || 1));
+    const hr = (family === 'APPLICATIONS_GROUPED' || family === 'APPLICATIONS') ? 0 : Math.max(1, Number(headerRow || 1));
     const job = {
       jobId: uuid(), sourceName: fileName, family, hr, map: buildMap(map), grid,
       heads: hr > 0 ? (grid[hr - 1] || []).map(x => String(x || '').trim()) : [],
@@ -800,7 +800,8 @@
     if (j.busy) throw new Error('Another import batch is running. Please wait and retry.');
     j.busy = true;
     try {
-      const size = j.family === 'APPLICATIONS_GROUPED' ? 1000 : 400;
+      const grouped = j.family === 'APPLICATIONS_GROUPED' || j.family === 'APPLICATIONS';
+      const size = grouped ? 1000 : 400;
       const start = j.hr + j.pos;
       const end = Math.min(j.grid.length, start + size);
       const rows = [];
@@ -808,12 +809,14 @@
       for (let i = start; i < end; i++) {
         const row = j.grid[i];
         if (rowEmpty(row)) continue;
-        if (j.family === 'APPLICATIONS_GROUPED') {
+        if (grouped) {
           const first = String(row[0] || '').trim();
           if (normHeader(first) === 'name') continue;
           if (first && row.slice(1).every(v => v === '' || v == null)) { group = first; continue; }
           if (!first) continue;
-          rows.push({ computerName: group, name: first, version: row[1] || '', scanDate: row[2] || '' });
+          rows.push(j.family === 'APPLICATIONS'
+            ? { serialNumber: group, name: first, version: row[1] || '', scanDate: row[2] || '' }
+            : { computerName: group, name: first, version: row[1] || '', scanDate: row[2] || '' });
         } else {
           rows.push(mapRow(j.heads, row, j.map));
         }
