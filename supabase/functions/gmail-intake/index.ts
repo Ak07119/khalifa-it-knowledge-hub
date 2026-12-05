@@ -310,11 +310,14 @@ Deno.serve(async (req: Request) => {
       await admin.rpc("kh_notify", { p_kind: "ERROR", p_title: "Mailbox scan finished with errors",
         p_body: summary.failed.slice(0, 5).join("\n"), p_data: { manual } });
     }
-    if (needChain && cronSecret && Number(reqBody?.chain || 0) < 12) {
-      // continue the next slice of a large report in a fresh invocation (own CPU budget)
+    const authHdr = req.headers.get("Authorization") || "";
+    if (needChain && (hdrSecret || authHdr) && Number(reqBody?.chain || 0) < 12) {
+      // continue the next slice of a large report in a fresh invocation (own CPU budget), with the caller's own credentials
+      const h: Record<string, string> = { "Content-Type": "application/json" };
+      if (hdrSecret) h["x-cron-secret"] = hdrSecret;
+      if (authHdr) { h["Authorization"] = authHdr; h["apikey"] = req.headers.get("apikey") || anon; }
       const p = fetch(url + "/functions/v1/gmail-intake", {
-        method: "POST", headers: { "Content-Type": "application/json", "x-cron-secret": cronSecret },
-        body: JSON.stringify({ chain: Number(reqBody?.chain || 0) + 1 }),
+        method: "POST", headers: h, body: JSON.stringify({ chain: Number(reqBody?.chain || 0) + 1, scheduled: false }),
       }).catch(() => {});
       (globalThis as any).EdgeRuntime?.waitUntil?.(p);
     }
