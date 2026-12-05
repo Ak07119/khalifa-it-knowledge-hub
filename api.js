@@ -522,7 +522,7 @@
     const isAdmin = u.role === 'ADMIN';
     const [disks, apps, bitlocker, driveSpace, windows, history] = await Promise.all([
       q(sb.from('disks').select('*').eq('serialNumber', serial)),
-      fetchAll(() => sb.from('software').select('*').eq('serialNumber', serial).order('name')),
+      fetchAll(() => sb.from('software').select('*').eq('serialNumber', serial).eq('presentInLatest', true).order('name')),
       isAdmin ? q(sb.from('bitlocker').select('*').eq('serialNumber', serial)) : Promise.resolve([]),
       q(sb.from('drive_space').select('*').eq('serialNumber', serial)),
       q(sb.from('windows_details').select('*').eq('serialNumber', serial)),
