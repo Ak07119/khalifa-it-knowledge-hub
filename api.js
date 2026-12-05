@@ -438,6 +438,10 @@
     }
     return query;
   }
+  async function apiUsage() {
+    await need(['ADMIN']);
+    return q(sb.rpc('kh_usage'));
+  }
   async function apiAdStaleSummary() {
     await need(INV);
     return q(sb.rpc('kh_ad_stale_summary'));
@@ -815,7 +819,7 @@
   // ---------------------------------------------------------------- dispatcher
   const API = {
     apiLogin, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
-    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiDeviceCounts, apiDeviceFacets, apiSetDeviceStatus, apiAdStaleSummary, apiAdStaleList, apiAdStaleExport,
+    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiDeviceCounts, apiDeviceFacets, apiSetDeviceStatus, apiUsage, apiAdStaleSummary, apiAdStaleList, apiAdStaleExport,
     apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminRules, apiAdminHistory,
     apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
     apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto,
