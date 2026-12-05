@@ -13,7 +13,7 @@
   const IDLE_MIN = Number(cfg.IDLE_MINUTES) || 15;
   const ALL = ['ADMIN', 'CONTRIBUTOR', 'VIEWER'];
   const INV = ALL.concat(['IT_TEAM']); // inventory-only role (read-only device data)
-  const FAMILIES = ['ARCHIVE_ONLY', 'MASTER', 'APPLICATIONS_GROUPED', 'BITLOCKER', 'DISK', 'DISK_HEALTH', 'WINDOWS_KEY', 'DRIVE_SPACE'];
+  const FAMILIES = ['ARCHIVE_ONLY', 'MASTER', 'APPLICATIONS_GROUPED', 'BITLOCKER', 'DISK', 'DISK_HEALTH', 'WINDOWS_KEY', 'DRIVE_SPACE', 'AD_STALE'];
 
   const configured = cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY &&
     !/YOUR-PROJECT-REF|YOUR-ANON/.test(cfg.SUPABASE_URL + cfg.SUPABASE_ANON_KEY);
@@ -422,6 +422,64 @@
     let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
     return { name, mimeType: mime, base64: btoa(bin), rows: rows.length };
   }
+  // ---------------------------------------------------------------- AD cleanup (computers not logged on for 35+ days)
+  function adFilters(query, text, status, f) {
+    f = f || {};
+    if (status === 'CLEARED') query = query.eq('status', 'CLEARED');
+    else if (status !== 'ALL') query = query.eq('status', 'LISTED');
+    if (f.kind === 'WFH' || f.kind === 'WFS') query = query.eq('kind', f.kind);
+    if (f.ou) query = query.eq('ouGroup', String(f.ou).slice(0, 120));
+    if (f.inv === 'yes') query = query.eq('inInventory', true);
+    else if (f.inv === 'no') query = query.eq('inInventory', false);
+    const s = String(text || '').replace(/[,()*%\\"]/g, ' ').trim();
+    if (s) {
+      const p = '*' + s + '*';
+      query = query.or(['computerName', 'adPath'].map(c => c + '.ilike.' + p).join(','));
+    }
+    return query;
+  }
+  async function apiAdStaleSummary() {
+    await need(INV);
+    return q(sb.rpc('kh_ad_stale_summary'));
+  }
+  async function apiAdStaleList(token, text, status, offset, limit, filt) {
+    await need(INV);
+    offset = Math.max(0, Number(offset) || 0); limit = Math.min(500, Math.max(1, Number(limit) || 100));
+    const r = await adFilters(sb.from('ad_stale_v').select('*', { count: 'exact' }).order('computerName').range(offset, offset + limit - 1), text, status, filt);
+    if (r.error) fail(r.error);
+    return { rows: r.data || [], total: r.count || 0 };
+  }
+  async function apiAdStaleExport(token, text, status, format, filt) {
+    await need(INV);
+    format = ['csv', 'xlsx', 'xls'].indexOf(format) >= 0 ? format : 'csv';
+    const rows = [];
+    for (let from = 0; from < 20000; from += 1000) {
+      const part = await q(adFilters(sb.from('ad_stale_v').select('*').order('computerName').range(from, from + 999), text, status, filt));
+      rows.push(...part);
+      if (part.length < 1000) break;
+    }
+    const cols = [['Computer Name', 'computerName'], ['AD Path', 'adPath'], ['OU', 'ouGroup'], ['Device Type', 'kind'], ['In Inventory', '_inv'], ['Serial Number', 'serialNumber'], ['Status', 'status'], ['First Listed', 'firstListed'], ['Last Listed', 'lastListed'], ['Source Report', 'sourceReport']];
+    rows.forEach(d => { d._inv = d.inInventory ? 'Yes' : 'No (AD only)'; });
+    const aoa = [cols.map(c => c[0])].concat(rows.map(d => cols.map(c => d[c[1]] == null ? '' : String(d[c[1]]))));
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '_');
+    const name = 'AD_Cleanup_' + stamp + '.' + format;
+    let bytes, mime;
+    if (format === 'csv') {
+      const esc = v => /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+      bytes = new TextEncoder().encode('\ufeff' + aoa.map(r => r.map(esc).join(',')).join('\r\n')); mime = 'text/csv';
+    } else {
+      await loadXlsx();
+      const ws = window.XLSX.utils.aoa_to_sheet(aoa);
+      ws['!cols'] = cols.map(c => ({ wch: Math.min(50, Math.max(14, c[0].length)) }));
+      const wb = window.XLSX.utils.book_new();
+      window.XLSX.utils.book_append_sheet(wb, ws, 'AD Cleanup');
+      bytes = new Uint8Array(window.XLSX.write(wb, { bookType: format === 'xls' ? 'biff8' : 'xlsx', type: 'array' }));
+      mime = format === 'xls' ? 'application/vnd.ms-excel' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    }
+    await audit('AD_CLEANUP_EXPORT', 'Computer', 'list', { format, rows: rows.length, status: status || 'LISTED' });
+    let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return { name, mimeType: mime, base64: btoa(bin), rows: rows.length };
+  }
   async function apiListDevices(token, text, status) {
     await need(INV);
     let query = sb.from('devices').select('*').order('computerName').limit(250);
@@ -449,7 +507,9 @@
     ]);
     await audit('DEVICE_PROFILE_VIEW', 'Computer', serial, {});
     if (bitlocker.length) await audit('BITLOCKER_DATA_VIEW', 'Computer', serial, { records: bitlocker.length });
-    return { device, disks, apps, bitlocker, bitlockerRestricted: !isAdmin, driveSpace, windows, history };
+    let adStale = null;
+    try { adStale = await q(sb.from('ad_stale_v').select('status,firstListed,lastListed,adPath').eq('computerKey', String(device.computerName || '').trim().toLowerCase()).eq('status', 'LISTED').maybeSingle()); } catch (e) { adStale = null; }
+    return { device, disks, apps, bitlocker, bitlockerRestricted: !isAdmin, driveSpace, windows, history, adStale };
   }
   async function apiGetBitLocker(token, serial) {
     await need(['ADMIN']);
@@ -755,7 +815,7 @@
   // ---------------------------------------------------------------- dispatcher
   const API = {
     apiLogin, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
-    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiDeviceCounts, apiDeviceFacets, apiSetDeviceStatus,
+    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiDeviceCounts, apiDeviceFacets, apiSetDeviceStatus, apiAdStaleSummary, apiAdStaleList, apiAdStaleExport,
     apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminRules, apiAdminHistory,
     apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
     apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto,

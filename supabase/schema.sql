@@ -886,3 +886,12 @@ create policy device_history_read on public.device_history for select to authent
 --  * devices_v: hasSsd/hasHdd also use physicalType; diskAttention also flags smartStatus Pred Fail.
 --  * pdq_rules: new DISK rule for "Hard Disk serial number reports not short by Group"; DISK_HEALTH
 --    regex excludes "serial number reports".
+
+-- ---------------------------------------------------------------------------
+-- AD cleanup (migration ad_cleanup_tables_import_views)
+--  * ad_stale: one row per computer name listed in the "Active directory Last Logon 35 days ago" report
+--  * kh_import_ad_stale + kh_import_batch family 'AD_STALE' (key = lower(computer name))
+--  * ad_stale_v: status LISTED = present in the latest imported report, CLEARED = only in older ones;
+--    clearedLast = present in the report before the latest; kind WFH/WFS; matched to devices by name
+--  * kh_ad_stale_summary(): counters for the AD Cleanup page
+--  * pdq_rules: mail rule "Active.directory.Last.Logon.*" (same sender/subject as the MASTER rule)
