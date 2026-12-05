@@ -382,7 +382,7 @@
     if (f.tpm === 'ready') query = query.ilike('tpmState', 'ready');
     else if (f.tpm === 'notready') query = query.neq('tpmState', '').not('tpmState', 'ilike', 'ready');
     else if (f.tpm === 'unknown') query = query.eq('tpmState', '');
-    if (f.cat === 'GROUP' || f.cat === 'NON_GROUP' || f.cat === 'HQ' || f.cat === 'IT') query = query.eq('devCategory', f.cat);
+    if (f.cat === 'GROUP' || f.cat === 'NON_GROUP' || f.cat === 'HQ' || f.cat === 'IT' || f.cat === 'TRAINING') query = query.eq('devCategory', f.cat);
     else if (f.cat === 'none') query = query.eq('devCategory', '');
     if (f.vpn === 'yes') query = query.eq('vpnCert', 'YES');
     else if (f.vpn === 'no') query = query.eq('vpnCert', 'NO');
@@ -407,7 +407,7 @@
       if (part.length < 1000) break;
     }
     rows.forEach(d => { d._kind = /^[LD]-/i.test(String(d.computerName || '')) ? 'WFH' : 'WFS'; });
-    rows.forEach(d => { d._cat = ({ GROUP: 'Group', NON_GROUP: 'Non-Group', HQ: 'HQ', IT: 'IT' })[d.devCategory] || ''; });
+    rows.forEach(d => { d._cat = ({ GROUP: 'Group', NON_GROUP: 'Non-Group', HQ: 'HQ', IT: 'IT', TRAINING: 'Training' })[d.devCategory] || ''; });
     rows.forEach(d => { d._vpn = d.vpnCert === 'YES' ? 'Yes' : d.vpnCert === 'NO' ? 'No' : ''; });
     rows.forEach(d => { d._disk = d.hasSsd && d.hasHdd ? 'SSD+HDD' : d.hasSsd ? 'SSD' : d.hasHdd ? 'HDD' : ''; });
     const aoa = [EXPORT_COLS.map(c => c[0])].concat(rows.map(d => EXPORT_COLS.map(c => d[c[1]] == null ? '' : String(d[c[1]]))));
