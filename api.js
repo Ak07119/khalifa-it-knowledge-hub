@@ -447,6 +447,17 @@
     }
     return query;
   }
+  async function apiCreatorCard() {
+    await need(INV);
+    const card = await q(sb.rpc('kh_creator_card'));
+    if (!card) return null;
+    let photo = null;
+    if (card.photoPath) {
+      const dl = await sb.storage.from('avatars').download(card.photoPath);
+      if (!dl.error) photo = { mimeType: dl.data.type || 'image/png', base64: await blobToBase64(dl.data) };
+    }
+    return { displayName: card.displayName, jobTitle: card.jobTitle, department: card.department, aboutMe: card.aboutMe, email: card.email, photo };
+  }
   async function apiUsage() {
     await need(['ADMIN']);
     return q(sb.rpc('kh_usage'));
@@ -848,10 +859,10 @@
   // ---------------------------------------------------------------- dispatcher
   const API = {
     apiLogin, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
-    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiDeviceCounts, apiDeviceFacets, apiSetDeviceStatus, apiUsage, apiNoSerialList, apiAdStaleSummary, apiAdStaleList, apiAdStaleExport,
+    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiDeviceCounts, apiDeviceFacets, apiSetDeviceStatus, apiUsage, apiCreatorCard, apiNoSerialList, apiAdStaleSummary, apiAdStaleList, apiAdStaleExport,
     apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminRules, apiAdminHistory,
     apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
-    apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto,
+    apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto, apiCreatorCard,
     apiPreviewManualImport, apiRunManualImport, apiContinueManualImport, apiGetActiveManualImport,
     apiSaveLogo, apiGetLogo, apiGetBitLocker
   };
