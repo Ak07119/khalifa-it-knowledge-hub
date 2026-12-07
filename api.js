@@ -458,6 +458,10 @@
     }
     return { displayName: card.displayName, jobTitle: card.jobTitle, department: card.department, aboutMe: card.aboutMe, email: card.email, photo };
   }
+  async function apiItActivity(days, limit) {
+    await need(['ADMIN']);
+    return q(sb.rpc('kh_it_activity', { p_days: Number(days) || 7, p_limit: Number(limit) || 40 }));
+  }
   async function apiUsage() {
     await need(['ADMIN']);
     return q(sb.rpc('kh_usage'));
@@ -859,7 +863,7 @@
   // ---------------------------------------------------------------- dispatcher
   const API = {
     apiLogin, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
-    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiDeviceCounts, apiDeviceFacets, apiSetDeviceStatus, apiUsage, apiCreatorCard, apiNoSerialList, apiAdStaleSummary, apiAdStaleList, apiAdStaleExport,
+    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiDeviceCounts, apiDeviceFacets, apiSetDeviceStatus, apiUsage, apiCreatorCard, apiItActivity, apiNoSerialList, apiAdStaleSummary, apiAdStaleList, apiAdStaleExport,
     apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminRules, apiAdminHistory,
     apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
     apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto, apiCreatorCard,
