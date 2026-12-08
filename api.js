@@ -474,10 +474,11 @@
     }
     const x = s => String(s == null ? '' : s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const cell = (c, r, v) => v === '' ? '' : '<c r="' + c + r + '" t="inlineStr"><is><t>' + x(v) + '</t></is></c>';
+    const clean = s => String(s == null ? '' : s).replace(/\s*\([^)]*\)\s*/g, ' ').trim(); // drops session tags like (locked) / (disconnected)
     let body = '';
     rows.forEach((d, i) => {
       const r = i + 2, date = String(d.lastScan || '').slice(0, 10);
-      body += '<row r="' + r + '">' + cell('A', r, d.travelPortClientId) + cell('C', r, d.computerName) + cell('D', r, d.currentUserDisplayName) + cell('E', r, d.currentUser) + cell('F', r, date) + '</row>';
+      body += '<row r="' + r + '">' + cell('A', r, d.travelPortClientId) + cell('C', r, d.computerName) + cell('D', r, clean(d.currentUserDisplayName)) + cell('E', r, clean(d.currentUser)) + cell('F', r, date) + '</row>';
     });
     const files = Object.assign({}, CLIENT_FORM_TPL);
     files['xl/worksheets/sheet1.xml'] = files['xl/worksheets/sheet1.xml'].replace('__N__', String(rows.length + 1)) + body + '</sheetData><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>';
