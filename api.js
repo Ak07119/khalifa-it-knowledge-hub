@@ -12,7 +12,7 @@
   const DEFAULT_SENDER = 'ahmed.khalifa@xceedcc.com';
   const IDLE_MIN = Number(cfg.IDLE_MINUTES) || 15;
   const ALL = ['ADMIN', 'CONTRIBUTOR', 'VIEWER'];
-  const INV = ALL.concat(['IT_TEAM']); // inventory-only role (read-only device data)
+  const INV = ALL.concat(['IT_TEAM', 'ODIGEO']); // inventory-only roles (read-only device data); ODIGEO is limited to Odigeo devices by the database
   const FAMILIES = ['ARCHIVE_ONLY', 'MASTER', 'APPLICATIONS_GROUPED', 'BITLOCKER', 'DISK', 'DISK_HEALTH', 'WINDOWS_KEY', 'DRIVE_SPACE', 'AD_STALE', 'APPLICATIONS', 'TPM_CERT'];
 
   const configured = cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY &&
@@ -342,6 +342,11 @@
     await need(INV);
     return q(sb.rpc('kh_device_counts', account ? { p_account: String(account).slice(0, 20) } : {}));
   }
+  async function apiAccountFreshness(token, account) {
+    await need(INV);
+    const rows = await q(sb.from('devices_v').select('lastUpdated,sourceReport').eq('account', String(account || 'ODIGEO').slice(0, 20)).order('lastUpdated', { ascending: false }).limit(1));
+    return rows && rows[0] ? { lastUpdated: rows[0].lastUpdated, sourceReport: rows[0].sourceReport } : null;
+  }
   async function apiSetDeviceStatus(token, serial, status) {
     await need(['ADMIN']);
     await q(sb.rpc('kh_admin_set_device_status', { p_serial: serial, p_status: status }));
@@ -582,7 +587,7 @@
     await need(['ADMIN']);
     const e = String(email || '').trim().toLowerCase();
     if (!e || !/@/.test(e)) throw new Error('Valid email is required.');
-    if (['ADMIN', 'CONTRIBUTOR', 'VIEWER', 'IT_TEAM'].indexOf(role) < 0) throw new Error('Invalid role');
+    if (['ADMIN', 'CONTRIBUTOR', 'VIEWER', 'IT_TEAM', 'ODIGEO'].indexOf(role) < 0) throw new Error('Invalid role');
     if (!password || String(password).length < 14) throw new Error('Password must be at least 14 characters.');
     await invokeFn('admin-users', { action: 'create', email: e, name: String(name || e).trim(), role, password: String(password) });
     await audit('USER_CREATE', 'User', e, { role });
@@ -869,7 +874,7 @@
   // ---------------------------------------------------------------- dispatcher
   const API = {
     apiLogin, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
-    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiDeviceCounts, apiDeviceFacets, apiSetDeviceStatus, apiUsage, apiCreatorCard, apiItActivity, apiNoSerialList, apiAdStaleSummary, apiAdStaleList, apiAdStaleExport,
+    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiDeviceCounts, apiDeviceFacets, apiAccountFreshness, apiSetDeviceStatus, apiUsage, apiCreatorCard, apiItActivity, apiNoSerialList, apiAdStaleSummary, apiAdStaleList, apiAdStaleExport,
     apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminRules, apiAdminHistory,
     apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
     apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto, apiCreatorCard,
