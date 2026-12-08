@@ -1,0 +1,16 @@
+{
+  "id": "/khalifa-it-knowledge-hub/odigeo.html",
+  "name": "Odigeo Account Inventory",
+  "short_name": "Odigeo Inventory",
+  "description": "Odigeo devices inventory and client form export.",
+  "start_url": "./odigeo.html",
+  "scope": "./odigeo.html",
+  "display": "standalone",
+  "background_color": "#061426",
+  "theme_color": "#061426",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
