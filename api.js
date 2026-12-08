@@ -644,6 +644,22 @@
     await audit('USER_CREATE', 'User', e, { role });
     return true;
   }
+  async function apiAdminUpdateUser(token, email, name, role, password) {
+    await need(['ADMIN']);
+    const e = String(email || '').trim().toLowerCase();
+    if (['ADMIN', 'CONTRIBUTOR', 'VIEWER', 'IT_TEAM', 'ODIGEO'].indexOf(role) < 0) throw new Error('Invalid role');
+    if (password && String(password).length < 14) throw new Error('Password must be at least 14 characters.');
+    await invokeFn('admin-users', { action: 'update', email: e, name: String(name || '').trim(), role, password: password ? String(password) : '' });
+    await audit('USER_UPDATE', 'User', e, { role, passwordReset: !!password });
+    return true;
+  }
+  async function apiAdminDeleteUser(token, email) {
+    await need(['ADMIN']);
+    const e = String(email || '').trim().toLowerCase();
+    await invokeFn('admin-users', { action: 'delete', email: e });
+    await audit('USER_DELETE', 'User', e, {});
+    return true;
+  }
   async function apiAdminSetUserActive(token, email, active) {
     await need(['ADMIN']);
     await q(sb.rpc('kh_admin_set_user_active', { p_email: email, p_active: !!active }));
@@ -926,7 +942,7 @@
   const API = {
     apiLogin, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
     apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiExportClientForm, apiDeviceCounts, apiDeviceFacets, apiAccountFreshness, apiSetDeviceStatus, apiUsage, apiCreatorCard, apiItActivity, apiNoSerialList, apiAdStaleSummary, apiAdStaleList, apiAdStaleExport,
-    apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminRules, apiAdminHistory,
+    apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminUpdateUser, apiAdminDeleteUser, apiAdminRules, apiAdminHistory,
     apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
     apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto, apiCreatorCard,
     apiPreviewManualImport, apiRunManualImport, apiContinueManualImport, apiGetActiveManualImport,
