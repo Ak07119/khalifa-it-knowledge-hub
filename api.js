@@ -353,7 +353,8 @@
     for (const t of terms) query = query.or(['serialNumber', 'computerName', 'model', 'currentUser', 'currentUserDisplayName', 'ipAddress', 'manufacturer'].map(c => c + '.ilike.*' + t + '*').join(','));
     f = f || {};
     if (f.account) query = query.eq('account', String(f.account).slice(0, 20));
-    if (f.kind === 'WFH') query = query.or('computerName.ilike.L-*,computerName.ilike.D-*');
+    if (f.account === 'ODIGEO' && (f.kind === 'WFH' || f.kind === 'WFS' || f.kind === 'TRN')) query = query.ilike('computerName', f.kind === 'WFH' ? '*-ODA-L' : f.kind === 'WFS' ? '*-ODA' : '*-TRN');
+    else if (f.kind === 'WFH') query = query.or('computerName.ilike.L-*,computerName.ilike.D-*');
     else if (f.kind === 'WFS') query = query.not('computerName', 'ilike', 'L-*').not('computerName', 'ilike', 'D-*');
     if (f.ram === 'le4') query = query.lte('ramGB', 4);
     else if (f.ram === '8') query = query.gt('ramGB', 4).lte('ramGB', 8);
@@ -407,7 +408,7 @@
       rows.push(...part);
       if (part.length < 1000) break;
     }
-    rows.forEach(d => { d._kind = /^[LD]-/i.test(String(d.computerName || '')) ? 'WFH' : 'WFS'; });
+    rows.forEach(d => { const n = String(d.computerName || ''); d._kind = d.account === 'ODIGEO' ? (/-ODA-L$/i.test(n) ? 'WFH' : /-TRN$/i.test(n) ? 'Training' : /-ODA$/i.test(n) ? 'WFS' : '') : (/^[LD]-/i.test(n) ? 'WFH' : 'WFS'); });
     rows.forEach(d => { d._cat = ({ GROUP: 'Group', NON_GROUP: 'Non-Group', HQ: 'HQ', IT: 'IT', TRAINING: 'Training' })[d.devCategory] || ''; });
     rows.forEach(d => { d._vpn = d.vpnCert === 'YES' ? 'Yes' : d.vpnCert === 'NO' ? 'No' : ''; });
     rows.forEach(d => { d._disk = d.hasSsd && d.hasHdd ? 'SSD+HDD' : d.hasSsd ? 'SSD' : d.hasHdd ? 'HDD' : ''; });
