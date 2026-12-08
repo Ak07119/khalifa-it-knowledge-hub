@@ -65,7 +65,7 @@ Deno.serve(async (req: Request) => {
       if (error) return json({ error: error.message }, 400);
       const row: Record<string, unknown> = { role };
       if (name) row.displayName = name;
-      if (password) row.mustChangePassword = true; // a reset password is temporary
+      if (password) row.mustChangePassword = !(role === "IT_TEAM" || role === "ODIGEO"); // reset passwords are temporary, except fixed-password roles
       const { error: e2 } = await admin.from("profiles").update(row).eq("id", t.id);
       if (e2) return json({ error: e2.message }, 400);
       return json({ ok: true });
@@ -86,8 +86,8 @@ Deno.serve(async (req: Request) => {
       email_confirm: true,
       user_metadata: { displayName: name },
       // app_metadata can only be written with the service key; the DB trigger reads it
-      // ODIGEO (personal account for the Odigeo owner) must set its own password at first sign-in.
-      app_metadata: { kh_role: role, kh_active: "true", kh_must_change: role === "IT_TEAM" ? "false" : "true" },
+      // ODIGEO has a fixed password that only an admin sets or resets (no self-service change).
+      app_metadata: { kh_role: role, kh_active: "true", kh_must_change: role === "IT_TEAM" || role === "ODIGEO" ? "false" : "true" },
     });
     if (error) {
       const msg = /already|registered|exists/i.test(error.message) ? "User already exists." : error.message;
