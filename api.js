@@ -394,8 +394,9 @@
     if (f.cat === 'GROUP' || f.cat === 'NON_GROUP' || f.cat === 'HQ' || f.cat === 'IT' || f.cat === 'TRAINING') query = query.eq('devCategory', f.cat);
     else if (f.cat === 'none') query = query.eq('devCategory', '');
     if (f.account === 'ODIGEO') {
-      if (f.tp === 'real') query = query.neq('travelPortClientId', '').neq('travelPortClientId', 'Not found').not('travelPortClientId', 'ilike', '*1234567*');
-      else if (f.tp === 'default') query = query.ilike('travelPortClientId', '*1234567*');
+      const DEF = '("G1234567","G12345678","G123456789","g123456789")';
+      if (f.tp === 'real') query = query.neq('travelPortClientId', '').neq('travelPortClientId', 'Not found').not('travelPortClientId', 'in', DEF);
+      else if (f.tp === 'default') query = query.in('travelPortClientId', ['G1234567', 'G12345678', 'G123456789', 'g123456789']);
       else if (f.tp === 'none') query = query.or('travelPortClientId.eq.,travelPortClientId.eq."Not found"');
     }
     if (f.vpn === 'yes') query = query.eq('vpnCert', 'YES');
