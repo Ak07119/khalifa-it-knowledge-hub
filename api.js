@@ -334,13 +334,13 @@
   }
 
   // ---------------------------------------------------------------- inventory
-  async function apiDeviceFacets() {
+  async function apiDeviceFacets(token, account) {
     await need(INV);
-    return q(sb.rpc('kh_device_facets'));
+    return q(sb.rpc('kh_device_facets', account ? { p_account: String(account).slice(0, 20) } : {}));
   }
-  async function apiDeviceCounts() {
+  async function apiDeviceCounts(token, account) {
     await need(INV);
-    return q(sb.rpc('kh_device_counts'));
+    return q(sb.rpc('kh_device_counts', account ? { p_account: String(account).slice(0, 20) } : {}));
   }
   async function apiSetDeviceStatus(token, serial, status) {
     await need(['ADMIN']);
@@ -352,6 +352,7 @@
     const terms = String(text || '').replace(/[,()*%\\"]/g, ' ').trim().split(/\s+/).filter(Boolean).slice(0, 6);
     for (const t of terms) query = query.or(['serialNumber', 'computerName', 'model', 'currentUser', 'currentUserDisplayName', 'ipAddress', 'manufacturer'].map(c => c + '.ilike.*' + t + '*').join(','));
     f = f || {};
+    if (f.account) query = query.eq('account', String(f.account).slice(0, 20));
     if (f.kind === 'WFH') query = query.or('computerName.ilike.L-*,computerName.ilike.D-*');
     else if (f.kind === 'WFS') query = query.not('computerName', 'ilike', 'L-*').not('computerName', 'ilike', 'D-*');
     if (f.ram === 'le4') query = query.lte('ramGB', 4);
@@ -410,9 +411,11 @@
     rows.forEach(d => { d._cat = ({ GROUP: 'Group', NON_GROUP: 'Non-Group', HQ: 'HQ', IT: 'IT', TRAINING: 'Training' })[d.devCategory] || ''; });
     rows.forEach(d => { d._vpn = d.vpnCert === 'YES' ? 'Yes' : d.vpnCert === 'NO' ? 'No' : ''; });
     rows.forEach(d => { d._disk = d.hasSsd && d.hasHdd ? 'SSD+HDD' : d.hasSsd ? 'SSD' : d.hasHdd ? 'HDD' : ''; });
-    const aoa = [EXPORT_COLS.map(c => c[0])].concat(rows.map(d => EXPORT_COLS.map(c => d[c[1]] == null ? '' : String(d[c[1]]))));
+    const odi = !!(filt && filt.account === 'ODIGEO');
+    const cols = odi ? EXPORT_COLS.concat([['Travel Port Client ID', 'travelPortClientId']]) : EXPORT_COLS;
+    const aoa = [cols.map(c => c[0])].concat(rows.map(d => cols.map(c => d[c[1]] == null ? '' : String(d[c[1]]))));
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '_');
-    const name = 'Computer_Inventory_' + stamp + '.' + format;
+    const name = (odi ? 'Odigeo_Account_Inventory_' : 'Computer_Inventory_') + stamp + '.' + format;
     let bytes, mime;
     if (format === 'csv') {
       const esc = v => /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
@@ -421,13 +424,13 @@
     } else {
       await loadXlsx();
       const ws = window.XLSX.utils.aoa_to_sheet(aoa);
-      ws['!cols'] = EXPORT_COLS.map(c => ({ wch: Math.min(40, Math.max(12, c[0].length)) }));
+      ws['!cols'] = cols.map(c => ({ wch: Math.min(40, Math.max(12, c[0].length)) }));
       const wb = window.XLSX.utils.book_new();
-      window.XLSX.utils.book_append_sheet(wb, ws, 'Computers');
+      window.XLSX.utils.book_append_sheet(wb, ws, odi ? 'Odigeo' : 'Computers');
       bytes = new Uint8Array(window.XLSX.write(wb, { bookType: format === 'xls' ? 'biff8' : 'xlsx', type: 'array' }));
       mime = format === 'xls' ? 'application/vnd.ms-excel' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     }
-    await audit('DEVICE_EXPORT', 'Computer', 'list', { format, rows: rows.length, search: String(text || '').slice(0, 80), status: status || 'ALL' });
+    await audit('DEVICE_EXPORT', 'Computer', 'list', { format, rows: rows.length, search: String(text || '').slice(0, 80), status: status || 'ALL', account: odi ? 'ODIGEO' : undefined });
     let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
     return { name, mimeType: mime, base64: btoa(bin), rows: rows.length };
   }
