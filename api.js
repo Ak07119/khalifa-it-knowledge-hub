@@ -399,6 +399,7 @@
       else if (f.tp === 'default') query = query.in('travelPortClientId', ['G1234567', 'G12345678', 'G123456789', 'g123456789']);
       else if (f.tp === 'none') query = query.or('travelPortClientId.eq.,travelPortClientId.eq."Not found"');
     }
+    if (f.dept) query = query.eq('devCode', String(f.dept).slice(0, 10));
     if (f.vpn === 'yes') query = query.eq('vpnCert', 'YES');
     else if (f.vpn === 'no') query = query.eq('vpnCert', 'NO');
     else if (f.vpn === 'unknown') query = query.eq('vpnCert', '');
