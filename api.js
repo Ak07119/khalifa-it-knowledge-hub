@@ -418,7 +418,7 @@
     format = ['csv', 'xlsx', 'xls'].indexOf(format) >= 0 ? format : 'csv';
     const rows = [];
     for (let from = 0; from < 20000; from += 1000) {
-      const part = await q(deviceFilters(sb.from('devices_v').select('*').order('computerName').order('serialNumber').range(from, from + 999), text, status, filt));
+      const part = await q(deviceFilters(sb.from('devices_v').select('*').order('lastScan', { ascending: false, nullsFirst: false }).order('computerName').order('serialNumber').range(from, from + 999), text, status, filt));
       rows.push(...part);
       if (part.length < 1000) break;
     }
