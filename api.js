@@ -471,7 +471,7 @@
   }
   async function apiExportClientForm(token) {
     const u = await need(INV);
-    if (!(u.role === 'ADMIN' || u.role === 'ODIGEO')) fail('Not allowed.');
+    if (['ADMIN', 'IT_TEAM', 'ODIGEO'].indexOf(u.role) < 0) fail('Not allowed.');
     const rows = [];
     for (let from = 0; from < 20000; from += 1000) {
       const part = await q(sb.from('devices_v').select('travelPortClientId,computerName,currentUser,currentUserDisplayName,lastScan').eq('account', 'ODIGEO').neq('travelPortClientId', '').neq('travelPortClientId', 'Not found').order('lastScan', { ascending: false, nullsFirst: false }).order('computerName').range(from, from + 999));
