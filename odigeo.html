@@ -33,7 +33,7 @@
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js"></script>
-<script src="api.js?v=6eabddb1"></script>
+<script src="api.js?v=1c8170cc"></script>
 </head><body>
 <div id="loginView"><header class="topbrand"><div class="logo"><img class="brandLogo" alt="Logo" src="inv-logo.png"></div><div><div class="brandname">Odigeo Account Inventory</div><div class="brandtag">Odigeo devices</div></div></header>
 <div class="loginbox"><div class="panel"><div class="logo" style="margin:auto"><img class="brandLogo" alt="Logo" src="inv-logo.png"></div><h2>Odigeo Account Inventory</h2>
@@ -113,7 +113,7 @@ else if(e.eventType==='RETIRED'){t='<b>Marked as retired</b>';cls='miss'}
 else if(e.eventType==='REACTIVATED'){t='<b>Reactivated</b>';cls='ret'}
 else{t=`<b>${esc(f)}</b> changed: ${e.oldValue?`<span class="muted">${esc(e.oldValue)}</span> → `:''}${esc(e.newValue||'(empty)')}`}
 return `<div class="tli ${cls}"><div>${t}${e.holder&&e.field&&e.field!=='currentUser'?` <span class="tiny muted">· user: ${esc(e.holder)}</span>`:''}</div><div class="tiny muted">${shortDate(e.changedAt)}${e.sourceReport?' · '+esc(e.sourceReport):''}</div></div>`}).join('')+'</div>'}
-function invTabsHtml(c){c=c||{};const t=[['ALL','All',c.all],['ACTIVE','Active',c.active],['MISSING','Not in latest report',c.missing]];if(c.retired)t.push(['RETIRED','Retired',c.retired]);return `<div class="invtabs" id="invTabs">${t.map(x=>`<button class="invtab ${invStatus===x[0]?'active':''}" onclick="setInvStatus('${x[0]}')">${x[1]} (${x[2]??0})</button>`).join('')}</div>`}
+function invTabsHtml(c){c=c||{};const t=[['ALL','All',c.all],['ACTIVE','Active',c.active],['MISSING','Not in latest report',c.missing]];if(c.retired)t.push(['RETIRED','Retired',c.retired]);if(invAccount==='ODIGEO')t.push(['DUPCLIENT','Duplicate client ID',c.tpdup]);return `<div class="invtabs" id="invTabs">${t.map(x=>`<button class="invtab ${invStatus===x[0]?'active':''}" onclick="setInvStatus('${x[0]}')">${x[1]} (${x[2]??0})</button>`).join('')}</div>`}
 function setInvStatus(v){invStatus=v;inventory(inventorySearchValue||'')}
 async function setDeviceStatus(serial,st){try{if(st==='RETIRED'&&!confirm('Mark this device as retired? It stays in the inventory with its full history.'))return;await runApi('apiSetDeviceStatus',token,serial,st);toast(st==='RETIRED'?'Marked as retired':'Reactivated');deviceProfile(serial,window.devCtx)}catch(e){toast(e.message)}}
 function devNavHtml(serial){if(window.devCtx==='ad')return adNavHtml(serial);const i=invList.findIndex(x=>x.serialNumber===serial);if(i<0)return '';const pos=i+1,hasPrev=i>0,hasNext=i<invList.length-1||invList.length<invTotal;return `<span class="devnav" style="display:inline-flex;gap:6px;align-items:center;margin-inline-start:8px"><button class="secondary" ${hasPrev?'':'disabled'} onclick="devStep('${esc(serial)}',-1)">‹ Previous</button><span class="tiny muted">${pos} / ${invTotal}</span><button class="secondary" ${hasNext?'':'disabled'} onclick="devStep('${esc(serial)}',1)">Next ›</button></span>`}

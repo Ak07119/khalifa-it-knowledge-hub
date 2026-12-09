@@ -354,6 +354,7 @@
   }
   function deviceFilters(query, text, status, f) {
     if (status === 'ACTIVE' || status === 'MISSING' || status === 'RETIRED') query = query.eq('status', status);
+    if (status === 'DUPCLIENT') query = query.gt('tpDupCount', 1);   // Odigeo: same real Travel Port Client ID on 2+ devices (defaults / empty excluded)
     const terms = String(text || '').replace(/[,()*%\\"]/g, ' ').trim().split(/\s+/).filter(Boolean).slice(0, 6);
     for (const t of terms) query = query.or(['serialNumber', 'computerName', 'model', 'currentUser', 'currentUserDisplayName', 'ipAddress', 'manufacturer'].map(c => c + '.ilike.*' + t + '*').join(','));
     f = f || {};
@@ -408,7 +409,7 @@
   async function apiSearchDevices(token, text, status, offset, limit, filt) {
     await need(INV);
     offset = Math.max(0, Number(offset) || 0); limit = Math.min(500, Math.max(1, Number(limit) || 100));
-    const r = await deviceFilters(sb.from('devices_v').select('*', { count: 'exact' }).order('computerName').order('serialNumber').range(offset, offset + limit - 1), text, status, filt);
+    const r = await deviceFilters((status === 'DUPCLIENT' ? sb.from('devices_v').select('*', { count: 'exact' }).order('travelPortClientId').order('computerName') : sb.from('devices_v').select('*', { count: 'exact' }).order('computerName')).order('serialNumber').range(offset, offset + limit - 1), text, status, filt);
     if (r.error) fail(r.error);
     return { rows: r.data || [], total: r.count || 0 };
   }
@@ -419,7 +420,7 @@
     format = ['csv', 'xlsx', 'xls'].indexOf(format) >= 0 ? format : 'csv';
     const rows = [];
     for (let from = 0; from < 20000; from += 1000) {
-      const part = await q(deviceFilters(sb.from('devices_v').select('*').order('lastScan', { ascending: false, nullsFirst: false }).order('computerName').order('serialNumber').range(from, from + 999), text, status, filt));
+      const part = await q(deviceFilters((status === 'DUPCLIENT' ? sb.from('devices_v').select('*').order('travelPortClientId').order('lastScan', { ascending: false, nullsFirst: false }) : sb.from('devices_v').select('*').order('lastScan', { ascending: false, nullsFirst: false })).order('computerName').order('serialNumber').range(from, from + 999), text, status, filt));
       rows.push(...part);
       if (part.length < 1000) break;
     }
