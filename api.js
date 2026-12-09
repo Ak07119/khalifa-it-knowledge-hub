@@ -356,7 +356,7 @@
     if (status === 'ACTIVE' || status === 'MISSING' || status === 'RETIRED') query = query.eq('status', status);
     if (status === 'DUPCLIENT') query = query.gt('tpDupCount', 1);   // Odigeo: same real Travel Port Client ID on 2+ devices (defaults / empty excluded)
     const terms = String(text || '').replace(/[,()*%\\"]/g, ' ').trim().split(/\s+/).filter(Boolean).slice(0, 6);
-    for (const t of terms) query = query.or(['serialNumber', 'computerName', 'model', 'currentUser', 'currentUserDisplayName', 'ipAddress', 'manufacturer'].map(c => c + '.ilike.*' + t + '*').join(','));
+    for (const t of terms) query = query.or(['serialNumber', 'computerName', 'model', 'currentUser', 'currentUserDisplayName', 'ipAddress', 'manufacturer', 'travelPortClientId'].map(c => c + '.ilike.*' + t + '*').join(','));
     f = f || {};
     if (f.account) query = query.eq('account', String(f.account).slice(0, 20));
     if (f.account === 'ODIGEO' && f.kind === 'WFH') query = query.or('computerName.ilike.*-ODA-L,computerName.ilike.L-*,computerName.ilike.D-*').not('computerName', 'ilike', '*-TRN');
