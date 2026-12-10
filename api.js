@@ -409,7 +409,11 @@
   async function apiSearchDevices(token, text, status, offset, limit, filt) {
     await need(INV);
     offset = Math.max(0, Number(offset) || 0); limit = Math.min(500, Math.max(1, Number(limit) || 100));
-    const r = await deviceFilters((status === 'DUPCLIENT' ? sb.from('devices_v').select('*', { count: 'exact' }).order('travelPortClientId').order('computerName') : sb.from('devices_v').select('*', { count: 'exact' }).order('computerName')).order('serialNumber').range(offset, offset + limit - 1), text, status, filt);
+    const srt = filt && (filt.sort === 'new' || filt.sort === 'old') ? filt.sort : '';
+    let base = sb.from('devices_v').select('*', { count: 'exact' });
+    if (status === 'DUPCLIENT') base = base.order('travelPortClientId');
+    if (srt) base = base.order('lastScan', { ascending: srt === 'old', nullsFirst: false });
+    const r = await deviceFilters(base.order('computerName').order('serialNumber').range(offset, offset + limit - 1), text, status, filt);
     if (r.error) fail(r.error);
     return { rows: r.data || [], total: r.count || 0 };
   }
