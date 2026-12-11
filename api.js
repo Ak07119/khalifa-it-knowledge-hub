@@ -526,11 +526,11 @@
     }
     return { displayName: card.displayName, jobTitle: card.jobTitle, department: card.department, aboutMe: card.aboutMe, email: card.email, photo };
   }
-  async function apiItActivity(days, limit) {
+  async function apiItActivity(token, days, limit) {
     await need(['ADMIN']);
     return q(sb.rpc('kh_it_activity', { p_days: Number(days) || 7, p_limit: Number(limit) || 40 }));
   }
-  async function apiRoleActivity(role, days, limit) {
+  async function apiRoleActivity(token, role, days, limit) {
     await need(['ADMIN']);
     return q(sb.rpc('kh_role_activity', { p_role: String(role), p_days: Number(days) || 7, p_limit: Number(limit) || 40 }));
   }
