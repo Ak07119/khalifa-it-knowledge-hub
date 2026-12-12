@@ -595,6 +595,33 @@
     let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
     return { name, mimeType: mime, base64: btoa(bin), rows: rows.length };
   }
+  async function apiAdHistory(token, months) {
+    await need(INV);
+    return q(sb.rpc('kh_ad_history', { p_months: Number(months) || 12 }));
+  }
+  async function apiAdHistoryExport(token) {
+    await need(INV);
+    const h = await q(sb.rpc('kh_ad_history', { p_months: 36 }));
+    const ev = [];
+    for (let from = 0; from < 50000; from += 1000) {
+      const part = await q(sb.from('ad_stale_events').select('*').order('at', { ascending: false }).order('id', { ascending: false }).range(from, from + 999));
+      ev.push(...part); if (part.length < 1000) break;
+    }
+    await loadXlsx();
+    const X = window.XLSX, wb = X.utils.book_new();
+    const m = [['Month', 'Cleared', 'Cleared WFH', 'Cleared WFS', 'New listed', 'Back in list']].concat((h.monthly || []).map(x => [x.month, x.cleared, x.wfh, x.wfs, x.listed, x.relisted]));
+    const ws1 = X.utils.aoa_to_sheet(m); ws1['!cols'] = [{ wch: 12 }, { wch: 10 }, { wch: 14 }, { wch: 14 }, { wch: 12 }, { wch: 14 }];
+    X.utils.book_append_sheet(wb, ws1, 'Monthly summary');
+    const lab = { LISTED: 'Listed (35+ days no logon)', CLEARED: 'Cleared (left the report)', RELISTED: 'Back in the report' };
+    const rows = [['Computer Name', 'Event', 'Date (Cairo)', 'Device Type', 'OU', 'Report', 'Date is approximate']].concat(ev.map(e => [e.computerName, lab[e.event] || e.event, new Date(e.at).toLocaleString('en-GB', { timeZone: 'Africa/Cairo' }), e.kind, e.ouGroup, e.sourceReport, e.backfilled ? 'Yes' : '']));
+    const ws2 = X.utils.aoa_to_sheet(rows); ws2['!cols'] = [{ wch: 26 }, { wch: 28 }, { wch: 20 }, { wch: 12 }, { wch: 22 }, { wch: 50 }, { wch: 18 }];
+    X.utils.book_append_sheet(wb, ws2, 'All events');
+    const bytes = new Uint8Array(X.write(wb, { bookType: 'xlsx', type: 'array' }));
+    const stamp = new Date().toISOString().slice(0, 10);
+    let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    await audit('AD_CLEANUP_EXPORT', 'Computer', 'history', { format: 'xlsx', rows: ev.length });
+    return { name: 'AD_Cleanup_History_' + stamp + '.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', base64: btoa(bin), rows: ev.length };
+  }
   async function apiListDevices(token, text, status) {
     await need(INV);
     let query = sb.from('devices').select('*').order('computerName').limit(250);
@@ -957,7 +984,7 @@
   // ---------------------------------------------------------------- dispatcher
   const API = {
     apiLogin, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
-    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiExportClientForm, apiDeviceCounts, apiDeviceFacets, apiAccountFreshness, apiSetDeviceStatus, apiUsage, apiCreatorCard, apiItActivity, apiRoleActivity, apiNoSerialList, apiAdStaleSummary, apiAdStaleList, apiAdStaleExport,
+    apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiExportClientForm, apiDeviceCounts, apiDeviceFacets, apiAccountFreshness, apiSetDeviceStatus, apiUsage, apiCreatorCard, apiItActivity, apiRoleActivity, apiNoSerialList, apiAdStaleSummary, apiAdHistory, apiAdHistoryExport, apiAdStaleList, apiAdStaleExport,
     apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminUpdateUser, apiAdminDeleteUser, apiAdminRules, apiAdminHistory,
     apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
     apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto, apiCreatorCard,
