@@ -792,6 +792,18 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
       p_daily: s.dailyTime || null, p_once: s.onceAt || null, p_lookback: Number(s.lookbackDays)
     }));
   }
+  async function apiBackupState() {
+    await need(['ADMIN']);
+    return q(sb.rpc('kh_backup_state'));
+  }
+  async function apiBackupSave(token, s) {
+    await need(['ADMIN']);
+    return q(sb.rpc('kh_backup_save_settings', { p_mode: s.mode, p_time: s.time, p_weekday: Number(s.weekday), p_storage: s.storage, p_keep: Number(s.keepDays) }));
+  }
+  async function apiBackupRequest() {
+    await need(['ADMIN']);
+    return q(sb.rpc('kh_backup_request'));
+  }
   async function apiNotifications() {
     await need(['ADMIN']);
     const items = await q(sb.from('notifications').select('*').order('createdAt', { ascending: false }).order('id', { ascending: false }).limit(30));
@@ -992,7 +1004,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     apiLogin, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
     apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiExportClientForm, apiDeviceCounts, apiDeviceFacets, apiAccountFreshness, apiSetDeviceStatus, apiUsage, apiCreatorCard, apiItActivity, apiRoleActivity, apiNoSerialList, apiAdStaleSummary, apiAdHistory, apiAdHistoryExport, apiAdStaleList, apiAdStaleExport,
     apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminUpdateUser, apiAdminDeleteUser, apiAdminRules, apiAdminHistory,
-    apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
+    apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiBackupState, apiBackupSave, apiBackupRequest, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
     apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto, apiCreatorCard,
     apiPreviewManualImport, apiRunManualImport, apiContinueManualImport, apiGetActiveManualImport,
     apiSaveLogo, apiGetLogo, apiGetBitLocker

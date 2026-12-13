@@ -1,22 +1,50 @@
 name: Backup to Google Drive
 
+# Runs every 15 minutes and asks the Hub (Supabase) whether a backup is due.
+# The schedule (daily/weekly, time, what to include) is set in the Hub: Admin dashboard > Backups.
 on:
   schedule:
-    - cron: '0 1 * * *'   # every day 01:00 UTC = 03:00/04:00 Cairo
-  workflow_dispatch:       # "Run workflow" button for a manual backup
+    - cron: '*/15 * * * *'
+  workflow_dispatch:       # "Run workflow" button = force a backup now
 
 permissions:
   contents: read
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+env:
+  SUPABASE_URL: https://rbzfvvwuzvclkyprhwwi.supabase.co
 
 jobs:
   backup:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
+      - name: Is a backup due?
+        id: claim
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          resp=$(curl -sS --max-time 30 -X POST "$SUPABASE_URL/rest/v1/rpc/kh_backup_claim" \
+            -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Content-Type: application/json" -d "{\"p_force\": $FORCE}" || true)
+          if ! echo "$resp" | jq -e 'has("due")' >/dev/null 2>&1; then
+            echo "::warning::Could not ask the Hub whether a backup is due (the Hub alerts you if no backup succeeds for 36 hours)."
+            echo "due=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "$resp" | jq -c '.'
+          echo "due=$(echo "$resp" | jq -r '.due')" >> "$GITHUB_OUTPUT"
+          echo "include_storage=$(echo "$resp" | jq -r 'if .includeStorage then 1 else 0 end')" >> "$GITHUB_OUTPUT"
+          echo "keep_days=$(echo "$resp" | jq -r '.keepDays // 30')" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
+        if: steps.claim.outputs.due == 'true'
         with:
           fetch-depth: 0
       - name: Install tools (PostgreSQL 17 client, 7-Zip, rclone)
+        if: steps.claim.outputs.due == 'true'
         run: |
           sudo install -d /usr/share/postgresql-common/pgdg
           curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo tee /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc >/dev/null
@@ -24,6 +52,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq postgresql-client-17 p7zip-full rclone
       - name: Backup
+        if: steps.claim.outputs.due == 'true'
         run: bash tools/backup.sh
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
@@ -32,4 +61,14 @@ jobs:
           GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
           GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
           GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
-          KEEP_DAYS: '30'
+          INCLUDE_STORAGE: ${{ steps.claim.outputs.include_storage }}
+          KEEP_DAYS: ${{ steps.claim.outputs.keep_days }}
+      - name: Record the failure in the Hub
+        if: failure() && steps.claim.outputs.due == 'true'
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          curl -sS -o /dev/null -X POST "$SUPABASE_URL/rest/v1/rpc/kh_backup_finish" \
+            -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" -H "Content-Type: application/json" \
+            -d "$(jq -n --arg e "Backup run failed. Open: $RUN_URL" '{p_status:"FAILED",p_file:"",p_bytes:0,p_storage:false,p_seconds:0,p_details:{},p_error:$e}')"

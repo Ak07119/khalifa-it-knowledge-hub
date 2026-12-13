@@ -7,12 +7,15 @@ set -euo pipefail
 [ -d /usr/lib/postgresql/17/bin ] && export PATH="/usr/lib/postgresql/17/bin:$PATH"
 
 STAMP=$(TZ=Africa/Cairo date +%Y-%m-%d_%H%M)
-NAME="Khalifa-Hub-Backup-$STAMP"
+KIND=with-files; [ "${INCLUDE_STORAGE:-1}" = "0" ] && KIND=db-only
+NAME="Khalifa-Hub-Backup-$STAMP-$KIND"
 TMP="${RUNNER_TEMP:-/tmp}"
 WORK="$TMP/$NAME"; OUT="$TMP/backup-out"
 PROJECT_URL="${SUPABASE_URL:-https://rbzfvvwuzvclkyprhwwi.supabase.co}"
 KEEP_DAYS="${KEEP_DAYS:-30}"
+INCLUDE_STORAGE="${INCLUDE_STORAGE:-1}"   # 0 = database + code only (files are saved weekly)
 DRY="${DRY_RUN:-0}"
+START=$(date +%s)
 rm -rf "$WORK" "$OUT"; mkdir -p "$WORK/database" "$WORK/storage" "$WORK/code" "$OUT"
 FAIL=0
 
@@ -50,12 +53,18 @@ if [ "$DRY" != "1" ]; then
     echo; echo "== Server =="; psql "$SUPABASE_DB_URL" -At -c "select version()"
   } > "$WORK/database/04-settings-reference.txt"
 
-  echo "== 3/5 storage files =="
-  psql "$SUPABASE_DB_URL" -At -F $'\t' -c "select bucket_id, name from storage.objects where name is not null order by 1,2" > "$TMP/objects.tsv"
-  if [ -n "${SUPABASE_SERVICE_ROLE_KEY:-}" ]; then
-    SUPABASE_URL="$PROJECT_URL" python3 tools/backup_storage.py "$TMP/objects.tsv" "$WORK/storage" || FAIL=1
+  if [ "$INCLUDE_STORAGE" = "1" ]; then
+    echo "== 3/5 storage files =="
+    psql "$SUPABASE_DB_URL" -At -F $'\t' -c "select bucket_id, name from storage.objects where name is not null order by 1,2" > "$TMP/objects.tsv"
+    if [ -n "${SUPABASE_SERVICE_ROLE_KEY:-}" ]; then
+      SUPABASE_URL="$PROJECT_URL" python3 tools/backup_storage.py "$TMP/objects.tsv" "$WORK/storage" || FAIL=1
+    else
+      echo "SUPABASE_SERVICE_ROLE_KEY not set - storage files skipped" | tee "$WORK/storage/SKIPPED.txt"; FAIL=1
+    fi
   else
-    echo "SUPABASE_SERVICE_ROLE_KEY not set - storage files skipped" | tee "$WORK/storage/SKIPPED.txt"; FAIL=1
+    echo "== 3/5 storage files: not part of this backup (saved in the weekly full backup) =="
+    echo "Storage files are not included in this backup. They are saved in the most recent backup whose name ends with -with-files.zip." > "$WORK/storage/NOT-INCLUDED.txt"
+    psql "$SUPABASE_DB_URL" -At -F $'\t' -c "select bucket_id, name from storage.objects where name is not null order by 1,2" > "$TMP/objects.tsv"
   fi
 fi
 
@@ -71,7 +80,7 @@ echo "== 4/5 manifest =="
   if [ "$DRY" != "1" ]; then
     psql "$SUPABASE_DB_URL" -At -F ' : ' -c "select table_name, (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text from information_schema.tables where table_schema='public' and table_type='BASE TABLE' order by 1"
     echo "auth users : $(psql "$SUPABASE_DB_URL" -At -c 'select count(*) from auth.users')"
-    echo "storage files : $(wc -l < "$TMP/objects.tsv")"
+    echo "storage files in the project : $(wc -l < "$TMP/objects.tsv")  (included in this zip: $([ "$INCLUDE_STORAGE" = "1" ] && echo yes || echo no - see the latest -with-files.zip))"
   else echo "(dry run)"; fi
 } > "$WORK/MANIFEST.txt"
 
@@ -96,4 +105,16 @@ got=$(rclone lsjson "$DEST" --files-only | python3 -c "import sys,json; n='$NAME
 if [ "$want" != "$got" ]; then echo "UPLOAD CHECK FAILED (local $want, drive $got)"; exit 1; fi
 echo "uploaded and verified: $NAME.zip ($want bytes)"
 rclone delete "$DEST" --min-age "${KEEP_DAYS}d" --include "Khalifa-Hub-Backup-*.zip"
-if [ "$FAIL" != "0" ]; then echo "Backup uploaded but some storage files failed - see STORAGE-ERRORS.txt inside the zip"; exit 1; fi
+
+# tell the Hub (backup log + dashboard)
+DBMB=$(du -m "$WORK/database/02-data-public-and-auth-users.sql" | cut -f1); STMB=$(du -sm "$WORK/storage" | cut -f1)
+STATUS=OK; ERR=""
+if [ "$FAIL" != "0" ]; then STATUS=PARTIAL; ERR="Some storage files could not be saved (see STORAGE-ERRORS.txt inside the zip)."; fi
+STORAGE=false; [ "$INCLUDE_STORAGE" = "1" ] && STORAGE=true
+if [ -n "${SUPABASE_SERVICE_ROLE_KEY:-}" ]; then
+  curl -sS -o /dev/null -w "log saved in the Hub: HTTP %{http_code}\n" -X POST "$PROJECT_URL/rest/v1/rpc/kh_backup_finish" \
+    -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" -H "Content-Type: application/json" \
+    -d "$(jq -n --arg st "$STATUS" --arg f "$NAME.zip" --argjson b "$want" --argjson s "$STORAGE" --argjson sec "$(( $(date +%s) - START ))" --argjson db "$DBMB" --argjson sm "$STMB" --arg e "$ERR" \
+      '{p_status:$st,p_file:$f,p_bytes:$b,p_storage:$s,p_seconds:$sec,p_details:{dbMb:$db,storageMb:$sm},p_error:$e}')" || true
+fi
+echo "done: $STATUS"
