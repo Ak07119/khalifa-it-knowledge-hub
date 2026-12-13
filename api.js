@@ -139,6 +139,17 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     loggedIn = true; armIdle(); startPresence();
     return { token: 'supabase-session', profile: profileSafe(u), idleMinutes: IDLE_MIN };
   }
+  // page reload: pick the existing tab session back up (sessionStorage), no new password needed
+  async function apiResume() {
+    try {
+      const { data: { session } } = await sb.auth.getSession();
+      if (!session) return null;
+      const u = await me(true);
+      if (u.mustChangePassword) return { token: 'supabase-session', profile: profileSafe(u), idleMinutes: IDLE_MIN };
+      loggedIn = true; armIdle(); startPresence();
+      return { token: 'supabase-session', profile: profileSafe(u), idleMinutes: IDLE_MIN };
+    } catch (e) { return null; }
+  }
   async function apiLogout() {
     try { await audit('LOGOUT', 'Session', '', {}); } catch (e) { /* ignore */ }
     loggedIn = false; stopPresence(); clearTimeout(idleTimer); cached = null;
@@ -1029,7 +1040,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
 
   // ---------------------------------------------------------------- dispatcher
   const API = {
-    apiLogin, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
+    apiLogin, apiResume, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
     apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiExportClientForm, apiDeviceCounts, apiDeviceFacets, apiAccountFreshness, apiSetDeviceStatus, apiUsage, apiCreatorCard, apiItActivity, apiRoleActivity, apiNoSerialList, apiAdStaleSummary, apiAdHistory, apiAdHistoryExport, apiAdStaleList, apiAdStaleExport,
     apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminUpdateUser, apiAdminDeleteUser, apiAdminRules, apiAdminHistory,
     apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiHeartbeat, apiLiveUsers, apiLiveUserActions, apiKillSession, apiKillUserSessions, apiBackupState, apiBackupSave, apiBackupRequest, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
