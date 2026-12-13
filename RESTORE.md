@@ -1,7 +1,7 @@
 # Khalifa IT Knowledge Hub — استرجاع النظام من النسخة الاحتياطية
 
 النسخة الاحتياطية = ملف zip واحد على Google Drive في فولدر `Khalifa-Hub-Backups`، اسمه `Khalifa-Hub-Backup-YYYY-MM-DD_HHMM.zip`.
-مشفر بباسورد `BACKUP_ZIP_PASSWORD` (اللي إنت اخترته). افتحه ببرنامج **7-Zip** (ويندوز) أو **Keka** (ماك). مش هيفتح بالـ Explorer العادي.
+لو سر `BACKUP_ZIP_PASSWORD` متضاف في GitHub فالملف مشفر بيه (افتحه ببرنامج **7-Zip** أو **Keka**). لو مش متضاف فالملف مفتوح وحمايته من حساب Google Drive بس.
 
 ## جوه الـ zip
 | المسار | فيه إيه |
@@ -50,5 +50,5 @@ git clone code/repo.bundle khalifa-it-knowledge-hub
 ارفعه على ريبو جديد وفعّل GitHub Pages (Settings > Pages > Deploy from branch `main`). وبعدين كمّل من خطوة 9. وفعّل الـ Actions + الأسرار تاني لو عايز النسخ التلقائية ترجع.
 
 ## الأسرار اللازمة للنسخ التلقائي (GitHub > Settings > Secrets and variables > Actions)
-`SUPABASE_DB_URL` (Session pooler)، `SUPABASE_SERVICE_ROLE_KEY`، `BACKUP_ZIP_PASSWORD`، `GDRIVE_CLIENT_ID`، `GDRIVE_CLIENT_SECRET`، `GDRIVE_REFRESH_TOKEN` (scope: `https://www.googleapis.com/auth/drive.file`).
-**احتفظ بالباسورد وبالأسرار دي في password manager، لأنها مش جوه النسخة.** من غير باسورد الـ zip مش هتقدر تفتحه.
+`SUPABASE_DB_URL` (Session pooler)، `SUPABASE_SERVICE_ROLE_KEY`، `BACKUP_ZIP_PASSWORD` (اختياري)، `GDRIVE_CLIENT_ID`، `GDRIVE_CLIENT_SECRET`، `GDRIVE_REFRESH_TOKEN` (scope: `https://www.googleapis.com/auth/drive.file`).
+**احتفظ بالباسورد وبالأسرار دي في password manager، لأنها مش جوه النسخة.** ولو استخدمت باسورد للـ zip، من غيره مش هتقدر تفتح النسخة.

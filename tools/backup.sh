@@ -19,7 +19,6 @@ if [ "$DRY" != "1" ]; then
   : "${GDRIVE_CLIENT_ID:?GDRIVE_CLIENT_ID secret is missing}"
   : "${GDRIVE_CLIENT_SECRET:?GDRIVE_CLIENT_SECRET secret is missing}"
   : "${GDRIVE_REFRESH_TOKEN:?GDRIVE_REFRESH_TOKEN secret is missing}"
-  : "${BACKUP_ZIP_PASSWORD:?BACKUP_ZIP_PASSWORD secret is missing}"
 fi
 
 echo "== 1/5 code =="
@@ -79,6 +78,7 @@ ZIP="$OUT/$NAME.zip"
 if [ -n "${BACKUP_ZIP_PASSWORD:-}" ]; then
   (cd "$TMP" && 7z a -tzip -mem=AES256 -p"$BACKUP_ZIP_PASSWORD" -bso0 -bsp0 "$ZIP" "$NAME")
 else
+  echo "NOTE: BACKUP_ZIP_PASSWORD is not set - the zip is NOT encrypted (protected only by the Google Drive account)."
   (cd "$TMP" && zip -rq "$ZIP" "$NAME")
 fi
 ls -l "$ZIP"
