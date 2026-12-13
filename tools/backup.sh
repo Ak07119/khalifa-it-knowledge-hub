@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Khalifa IT Knowledge Hub - full backup: database + storage files + code  ->  one (encrypted) zip  ->  Google Drive.
+# Runs from GitHub Actions (.github/workflows/backup.yml). All secrets come from environment variables.
+# DRY_RUN=1 builds the zip structure only (no database, no upload) for local testing.
+set -euo pipefail
+
+STAMP=$(TZ=Africa/Cairo date +%Y-%m-%d_%H%M)
+NAME="Khalifa-Hub-Backup-$STAMP"
+TMP="${RUNNER_TEMP:-/tmp}"
+WORK="$TMP/$NAME"; OUT="$TMP/backup-out"
+PROJECT_URL="${SUPABASE_URL:-https://rbzfvvwuzvclkyprhwwi.supabase.co}"
+KEEP_DAYS="${KEEP_DAYS:-30}"
+DRY="${DRY_RUN:-0}"
+rm -rf "$WORK" "$OUT"; mkdir -p "$WORK/database" "$WORK/storage" "$WORK/code" "$OUT"
+FAIL=0
+
+if [ "$DRY" != "1" ]; then
+  : "${SUPABASE_DB_URL:?SUPABASE_DB_URL secret is missing}"
+  : "${GDRIVE_CLIENT_ID:?GDRIVE_CLIENT_ID secret is missing}"
+  : "${GDRIVE_CLIENT_SECRET:?GDRIVE_CLIENT_SECRET secret is missing}"
+  : "${GDRIVE_REFRESH_TOKEN:?GDRIVE_REFRESH_TOKEN secret is missing}"
+  : "${BACKUP_ZIP_PASSWORD:?BACKUP_ZIP_PASSWORD secret is missing}"
+fi
+
+echo "== 1/5 code =="
+git bundle create "$WORK/code/repo.bundle" --all
+git archive --format=zip HEAD -o "$WORK/code/code-snapshot.zip"
+cp RESTORE.md "$WORK/README-RESTORE.md"
+
+if [ "$DRY" != "1" ]; then
+  echo "== 2/5 database =="
+  PGOPTS=(--no-owner --no-privileges)
+  pg_dump "$SUPABASE_DB_URL" "${PGOPTS[@]}" --schema-only --schema=public -f "$WORK/database/01-schema-public.sql"
+  {
+    echo "SET session_replication_role = replica;"
+    pg_dump "$SUPABASE_DB_URL" "${PGOPTS[@]}" --data-only --schema=public --schema=auth \
+      --exclude-table-data='auth.audit_log_entries' --exclude-table-data='auth.refresh_tokens' \
+      --exclude-table-data='auth.sessions' --exclude-table-data='auth.one_time_tokens' \
+      --exclude-table-data='auth.flow_state' --exclude-table-data='auth.schema_migrations' \
+      --exclude-table-data='auth.instances' --exclude-table-data='auth.mfa_*'
+  } > "$WORK/database/02-data-public-and-auth-users.sql"
+
+  psql "$SUPABASE_DB_URL" -At -c "select format('select cron.schedule(%L, %L, %L);', jobname, schedule, command) from cron.job" \
+    > "$WORK/database/03-cron-jobs.sql"
+  {
+    echo "== Storage buckets (create these first) =="; psql "$SUPABASE_DB_URL" -c "select id, name, public, file_size_limit, allowed_mime_types from storage.buckets order by 1"
+    echo; echo "== Storage policies =="; psql "$SUPABASE_DB_URL" -c "select policyname, cmd, roles, qual, with_check from pg_policies where schemaname='storage' order by 1"
+    echo; echo "== Extensions =="; psql "$SUPABASE_DB_URL" -c "select extname, extversion from pg_extension order by 1"
+    echo; echo "== Server =="; psql "$SUPABASE_DB_URL" -At -c "select version()"
+  } > "$WORK/database/04-settings-reference.txt"
+
+  echo "== 3/5 storage files =="
+  psql "$SUPABASE_DB_URL" -At -F $'\t' -c "select bucket_id, name from storage.objects where name is not null order by 1,2" > "$TMP/objects.tsv"
+  if [ -n "${SUPABASE_SERVICE_ROLE_KEY:-}" ]; then
+    SUPABASE_URL="$PROJECT_URL" python3 tools/backup_storage.py "$TMP/objects.tsv" "$WORK/storage" || FAIL=1
+  else
+    echo "SUPABASE_SERVICE_ROLE_KEY not set - storage files skipped" | tee "$WORK/storage/SKIPPED.txt"; FAIL=1
+  fi
+fi
+
+echo "== 4/5 manifest =="
+{
+  echo "Khalifa IT Knowledge Hub - backup"
+  echo "Created (Cairo): $(TZ=Africa/Cairo date '+%Y-%m-%d %H:%M')"
+  echo "Git commit: $(git rev-parse HEAD)"
+  echo "Supabase project: $PROJECT_URL"
+  echo "How to restore: see README-RESTORE.md"
+  echo
+  echo "Row counts (compare after a restore):"
+  if [ "$DRY" != "1" ]; then
+    psql "$SUPABASE_DB_URL" -At -F ' : ' -c "select table_name, (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text from information_schema.tables where table_schema='public' and table_type='BASE TABLE' order by 1"
+    echo "auth users : $(psql "$SUPABASE_DB_URL" -At -c 'select count(*) from auth.users')"
+    echo "storage files : $(wc -l < "$TMP/objects.tsv")"
+  else echo "(dry run)"; fi
+} > "$WORK/MANIFEST.txt"
+
+echo "== 5/5 zip + upload =="
+ZIP="$OUT/$NAME.zip"
+if [ -n "${BACKUP_ZIP_PASSWORD:-}" ]; then
+  (cd "$TMP" && 7z a -tzip -mem=AES256 -p"$BACKUP_ZIP_PASSWORD" -bso0 -bsp0 "$ZIP" "$NAME")
+else
+  (cd "$TMP" && zip -rq "$ZIP" "$NAME")
+fi
+ls -l "$ZIP"
+if [ "$DRY" = "1" ]; then echo "dry run done: $ZIP"; exit 0; fi
+
+export RCLONE_CONFIG_GD_TYPE=drive RCLONE_CONFIG_GD_CLIENT_ID="$GDRIVE_CLIENT_ID" RCLONE_CONFIG_GD_CLIENT_SECRET="$GDRIVE_CLIENT_SECRET" RCLONE_CONFIG_GD_SCOPE=drive.file
+export RCLONE_CONFIG_GD_TOKEN="{\"access_token\":\"\",\"token_type\":\"Bearer\",\"refresh_token\":\"$GDRIVE_REFRESH_TOKEN\",\"expiry\":\"2000-01-01T00:00:00Z\"}"
+DEST="GD:Khalifa-Hub-Backups"
+rclone mkdir "$DEST"
+rclone copy "$ZIP" "$DEST"
+want=$(stat -c %s "$ZIP")
+got=$(rclone lsjson "$DEST" --files-only | python3 -c "import sys,json; n='$NAME.zip'; print(next((f['Size'] for f in json.load(sys.stdin) if f['Name']==n), -1))")
+if [ "$want" != "$got" ]; then echo "UPLOAD CHECK FAILED (local $want, drive $got)"; exit 1; fi
+echo "uploaded and verified: $NAME.zip ($want bytes)"
+rclone delete "$DEST" --min-age "${KEEP_DAYS}d" --include "Khalifa-Hub-Backup-*.zip"
+if [ "$FAIL" != "0" ]; then echo "Backup uploaded but some storage files failed - see STORAGE-ERRORS.txt inside the zip"; exit 1; fi
