@@ -3,6 +3,8 @@
 # Runs from GitHub Actions (.github/workflows/backup.yml). All secrets come from environment variables.
 # DRY_RUN=1 builds the zip structure only (no database, no upload) for local testing.
 set -euo pipefail
+# the runner ships PostgreSQL 16 tools; the server is 17, so use the 17 client we installed
+[ -d /usr/lib/postgresql/17/bin ] && export PATH="/usr/lib/postgresql/17/bin:$PATH"
 
 STAMP=$(TZ=Africa/Cairo date +%Y-%m-%d_%H%M)
 NAME="Khalifa-Hub-Backup-$STAMP"
