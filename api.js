@@ -136,12 +136,12 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
       throw new Error(err.message === 'Account disabled.' ? 'Account disabled.' : 'Invalid username or password.');
     }
     try { await sb.rpc('kh_login_done'); } catch (x) { /* ignore */ }
-    loggedIn = true; armIdle();
+    loggedIn = true; armIdle(); startPresence();
     return { token: 'supabase-session', profile: profileSafe(u), idleMinutes: IDLE_MIN };
   }
   async function apiLogout() {
     try { await audit('LOGOUT', 'Session', '', {}); } catch (e) { /* ignore */ }
-    loggedIn = false; clearTimeout(idleTimer); cached = null;
+    loggedIn = false; stopPresence(); clearTimeout(idleTimer); cached = null;
     try { await sb.auth.signOut(); } catch (e) { /* ignore */ }
     return true;
   }
@@ -804,6 +804,34 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     await need(['ADMIN']);
     return q(sb.rpc('kh_backup_request'));
   }
+  let presenceTimer = null;
+  function presencePage() {
+    if (window.khHbPage && /index|^\/?$/.test(location.pathname.split('/').pop() || 'index')) return window.khHbPage;
+    const f = (location.pathname.split('/').pop() || 'index.html').replace('.html', '');
+    return f === 'index' ? (window.khHbPage || 'dashboard') : f;
+  }
+  async function presenceBeat() {
+    if (!loggedIn) return;
+    const r = await apiHeartbeat(null, presencePage());
+    if (r && r.alive === false) {
+      stopPresence(); loggedIn = false; cached = null;
+      try { await sb.auth.signOut(); } catch (e) { /* ignore */ }
+      if (window.khSessionEnded) window.khSessionEnded(r.reason); else location.reload();
+    }
+  }
+  function startPresence() { stopPresence(); presenceBeat(); presenceTimer = setInterval(() => { if (!document.hidden) presenceBeat(); }, 30000); }
+  function stopPresence() { clearInterval(presenceTimer); presenceTimer = null; }
+  window.khPresenceNow = () => { if (presenceTimer) presenceBeat(); };
+  async function apiHeartbeat(token, page) {
+    if (!loggedIn) return { alive: true };
+    const r = await sb.rpc('kh_heartbeat', { p_page: String(page || '') });
+    if (r.error) return { alive: false, reason: 'error' };
+    return r.data;
+  }
+  async function apiLiveUsers(token, minutes) { await need(['ADMIN']); return q(sb.rpc('kh_live_users', { p_minutes: Number(minutes) || 15 })); }
+  async function apiLiveUserActions(token, email, limit) { await need(['ADMIN']); return q(sb.rpc('kh_live_user_actions', { p_email: email, p_limit: Number(limit) || 50 })); }
+  async function apiKillSession(token, sessionId) { await need(['ADMIN']); await q(sb.rpc('kh_kill_session', { p_session: sessionId })); return true; }
+  async function apiKillUserSessions(token, email) { await need(['ADMIN']); return q(sb.rpc('kh_kill_user_sessions', { p_email: email })); }
   async function apiNotifications() {
     await need(['ADMIN']);
     const items = await q(sb.from('notifications').select('*').order('createdAt', { ascending: false }).order('id', { ascending: false }).limit(30));
@@ -1004,7 +1032,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     apiLogin, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
     apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiExportClientForm, apiDeviceCounts, apiDeviceFacets, apiAccountFreshness, apiSetDeviceStatus, apiUsage, apiCreatorCard, apiItActivity, apiRoleActivity, apiNoSerialList, apiAdStaleSummary, apiAdHistory, apiAdHistoryExport, apiAdStaleList, apiAdStaleExport,
     apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminUpdateUser, apiAdminDeleteUser, apiAdminRules, apiAdminHistory,
-    apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiBackupState, apiBackupSave, apiBackupRequest, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
+    apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiHeartbeat, apiLiveUsers, apiLiveUserActions, apiKillSession, apiKillUserSessions, apiBackupState, apiBackupSave, apiBackupRequest, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
     apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto, apiCreatorCard,
     apiPreviewManualImport, apiRunManualImport, apiContinueManualImport, apiGetActiveManualImport,
     apiSaveLogo, apiGetLogo, apiGetBitLocker
