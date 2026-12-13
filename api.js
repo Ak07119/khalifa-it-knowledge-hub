@@ -824,7 +824,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     await need(['ADMIN']);
     return q(sb.rpc('kh_backup_request'));
   }
-  let presenceTimer = null;
+  let presenceTimer = null, hbErrors = 0;
   function presencePage() {
     if (window.khHbPage && /index|^\/?$/.test(location.pathname.split('/').pop() || 'index')) return window.khHbPage;
     const f = (location.pathname.split('/').pop() || 'index.html').replace('.html', '');
@@ -844,9 +844,16 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
   window.khPresenceNow = () => { if (presenceTimer) presenceBeat(); };
   async function apiHeartbeat(token, page) {
     if (!loggedIn) return { alive: true };
-    const r = await sb.rpc('kh_heartbeat', { p_page: String(page || '') });
-    if (r.error) return { alive: false, reason: 'error' };
-    return r.data;
+    // a failed/timed-out call is NOT proof the session ended: only an explicit {alive:false} from the server signs the user out
+    let r;
+    try { r = await sb.rpc('kh_heartbeat', { p_page: String(page || '') }); } catch (e) { return { alive: true, transient: true }; }
+    if (r.error) {
+      const authErr = r.status === 401 || /jwt|not authenticated/i.test(String(r.error.message || ''));
+      hbErrors = authErr ? hbErrors + 1 : 0;
+      return hbErrors >= 3 ? { alive: false, reason: 'error' } : { alive: true, transient: true };
+    }
+    hbErrors = 0;
+    return r.data || { alive: true };
   }
   async function apiLiveUsers(token, minutes) { await need(['ADMIN']); return q(sb.rpc('kh_live_users', { p_minutes: Number(minutes) || 15 })); }
   async function apiLiveUserActions(token, email, limit) { await need(['ADMIN']); return q(sb.rpc('kh_live_user_actions', { p_email: email, p_limit: Number(limit) || 50 })); }
