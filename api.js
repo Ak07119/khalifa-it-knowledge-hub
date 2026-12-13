@@ -423,7 +423,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     else if (f.vpn === 'unknown') query = query.eq('vpnCert', '');
     return query;
   }
-  let searchLogT = null, lastSearchLogged = '';
+  let searchLogT = null, lastSearchLogged = '', filterLogT = null, lastFilterLogged = '';
   async function apiSearchDevices(token, text, status, offset, limit, filt) {
     await need(INV);
     offset = Math.max(0, Number(offset) || 0); limit = Math.min(500, Math.max(1, Number(limit) || 100));
@@ -434,6 +434,15 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     const r = await deviceFilters(base.order('computerName').order('serialNumber').range(offset, offset + limit - 1), text, status, filt);
     if (r.error) fail(r.error);
     const qtxt = String(text || '').trim();
+    // filter usage (status / account / kind / RAM / disk / OS / sort ...): one log entry per distinct combination, 2.5 s after the user stops changing it
+    const fl = {};
+    if (status && status !== 'ALL') fl.status = status;
+    Object.keys(filt || {}).forEach(function (k) { const v = filt[k]; if (v !== '' && v != null && v !== false && v !== 'ALL') fl[k] = String(v).slice(0, 60); });
+    const flSig = JSON.stringify(fl);
+    if (offset === 0 && flSig !== '{}') {
+      clearTimeout(filterLogT); const ftot = r.count || 0;
+      filterLogT = setTimeout(function () { const sig = qtxt.toLowerCase() + '|' + flSig; if (sig !== lastFilterLogged) { lastFilterLogged = sig; audit('DEVICE_FILTER', 'Computer', 'list', { filters: fl, q: qtxt.slice(0, 80), total: ftot }); } }, 2500);
+    } else if (offset === 0) { lastFilterLogged = ''; clearTimeout(filterLogT); }
     if (offset === 0 && qtxt.length >= 3) {
       clearTimeout(searchLogT); const tot = r.count || 0;
       searchLogT = setTimeout(function () { if (qtxt.toLowerCase() !== lastSearchLogged) { lastSearchLogged = qtxt.toLowerCase(); audit('DEVICE_SEARCH', 'Computer', 'list', { q: qtxt.slice(0, 80), status: status || 'ALL', total: tot }); } }, 2500);
