@@ -424,11 +424,22 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     return query;
   }
   let searchLogT = null, lastSearchLogged = '', filterLogT = null, lastFilterLogged = '';
+  // admin-only "software" filter: the base query becomes a function returning the same columns as devices_v, so every other filter / sort / paging chains on top unchanged
+  function devBase(u, filt, withCount) {
+    const sw = filt && String(filt.sw || '').trim();
+    if (sw && u && u.role === 'ADMIN') {
+      const mode = ['INSTALLED', 'NOT_INSTALLED', 'OTHER_VERSION'].indexOf(filt.swMode) >= 0 ? filt.swMode : 'INSTALLED';
+      return sb.rpc('kh_devices_by_software', { p_name: sw.slice(0, 120), p_mode: mode, p_version: String(filt.swVer || '').slice(0, 120) }, withCount ? { count: 'exact' } : undefined);
+    }
+    return sb.from('devices_v').select('*', withCount ? { count: 'exact' } : undefined);
+  }
+  async function apiSoftwareSuggest(token, text) { await need(['ADMIN']); return q(sb.rpc('kh_software_suggest', { p_q: String(text || '').slice(0, 80) })); }
+  async function apiSoftwareSummary(token, name) { await need(['ADMIN']); return q(sb.rpc('kh_software_summary', { p_name: String(name || '').slice(0, 120) })); }
   async function apiSearchDevices(token, text, status, offset, limit, filt) {
-    await need(INV);
+    const uS = await need(INV);
     offset = Math.max(0, Number(offset) || 0); limit = Math.min(500, Math.max(1, Number(limit) || 100));
     const srt = filt && (filt.sort === 'new' || filt.sort === 'old') ? filt.sort : '';
-    let base = sb.from('devices_v').select('*', { count: 'exact' });
+    let base = devBase(uS, filt, true);
     if (status === 'DUPCLIENT') base = base.order('travelPortClientId');
     if (srt) base = base.order('lastScan', { ascending: srt === 'old', nullsFirst: false });
     const r = await deviceFilters(base.order('computerName').order('serialNumber').range(offset, offset + limit - 1), text, status, filt);
@@ -456,7 +467,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     format = ['csv', 'xlsx', 'xls'].indexOf(format) >= 0 ? format : 'csv';
     const rows = [];
     for (let from = 0; from < 20000; from += 1000) {
-      const part = await q(deviceFilters((status === 'DUPCLIENT' ? sb.from('devices_v').select('*').order('travelPortClientId').order('lastScan', { ascending: false, nullsFirst: false }) : sb.from('devices_v').select('*').order('lastScan', { ascending: false, nullsFirst: false })).order('computerName').order('serialNumber').range(from, from + 999), text, status, filt));
+      const part = await q(deviceFilters((status === 'DUPCLIENT' ? devBase(u, filt, false).order('travelPortClientId').order('lastScan', { ascending: false, nullsFirst: false }) : devBase(u, filt, false).order('lastScan', { ascending: false, nullsFirst: false })).order('computerName').order('serialNumber').range(from, from + 999), text, status, filt));
       rows.push(...part);
       if (part.length < 1000) break;
     }
@@ -1059,7 +1070,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     apiLogin, apiResume, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
     apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiExportClientForm, apiDeviceCounts, apiDeviceFacets, apiAccountFreshness, apiSetDeviceStatus, apiUsage, apiCreatorCard, apiItActivity, apiRoleActivity, apiNoSerialList, apiAdStaleSummary, apiAdHistory, apiAdHistoryExport, apiAdStaleList, apiAdStaleExport,
     apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminUpdateUser, apiAdminDeleteUser, apiAdminRules, apiAdminHistory,
-    apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiHeartbeat, apiLiveUsers, apiLiveUserActions, apiKillSession, apiKillUserSessions, apiBackupState, apiBackupSave, apiBackupRequest, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
+    apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiSoftwareSuggest, apiSoftwareSummary, apiHeartbeat, apiLiveUsers, apiLiveUserActions, apiKillSession, apiKillUserSessions, apiBackupState, apiBackupSave, apiBackupRequest, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
     apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto, apiCreatorCard,
     apiPreviewManualImport, apiRunManualImport, apiContinueManualImport, apiGetActiveManualImport,
     apiSaveLogo, apiGetLogo, apiGetBitLocker
