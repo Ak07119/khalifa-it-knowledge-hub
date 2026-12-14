@@ -427,15 +427,15 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
   // admin-only "software" filter: the base query becomes a function returning the same columns as devices_v, so every other filter / sort / paging chains on top unchanged
   function devBase(u, filt, withCount) {
     const sw = filt && String(filt.sw || '').trim();
-    if (sw && u && u.role === 'ADMIN') {
+    if (sw && u && (u.role === 'ADMIN' || u.role === 'IT_TEAM')) {
       const mode = ['INSTALLED', 'NOT_INSTALLED', 'OTHER_VERSION'].indexOf(filt.swMode) >= 0 ? filt.swMode : 'INSTALLED';
       return sb.rpc('kh_devices_by_software', { p_name: sw.slice(0, 120), p_mode: mode, p_version: String(filt.swVer || '').slice(0, 120) }, withCount ? { count: 'exact' } : undefined);
     }
     return sb.from('devices_v').select('*', withCount ? { count: 'exact' } : undefined);
   }
-  async function apiSoftwareSuggest(token, text) { await need(['ADMIN']); return q(sb.rpc('kh_software_suggest', { p_q: String(text || '').slice(0, 80) })); }
+  async function apiSoftwareSuggest(token, text) { await need(['ADMIN', 'IT_TEAM']); return q(sb.rpc('kh_software_suggest', { p_q: String(text || '').slice(0, 80) })); }
   async function apiSoftwareList(token, text, sort, offset, limit) { await need(['ADMIN']); return q(sb.rpc('kh_software_list', { p_q: String(text || '').slice(0, 80), p_sort: sort === 'NAME' ? 'NAME' : 'DEVICES', p_limit: Math.min(Number(limit) || 50, 200), p_offset: Math.max(Number(offset) || 0, 0) })); }
-  async function apiSoftwareSummary(token, name) { await need(['ADMIN']); return q(sb.rpc('kh_software_summary', { p_name: String(name || '').slice(0, 120) })); }
+  async function apiSoftwareSummary(token, name) { await need(['ADMIN', 'IT_TEAM']); return q(sb.rpc('kh_software_summary', { p_name: String(name || '').slice(0, 120) })); }
   async function apiSearchDevices(token, text, status, offset, limit, filt) {
     const uS = await need(INV);
     offset = Math.max(0, Number(offset) || 0); limit = Math.min(500, Math.max(1, Number(limit) || 100));
