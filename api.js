@@ -518,12 +518,13 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     all.forEach(x => { out.set(x, p); p += x.length; });
     return out;
   }
-  async function apiExportClientForm(token) {
+  async function apiExportClientForm(token, text, status, filt) {
     const u = await need(INV);
     if (['ADMIN', 'IT_TEAM', 'ODIGEO'].indexOf(u.role) < 0) fail('Not allowed.');
     const rows = [];
     for (let from = 0; from < 20000; from += 1000) {
-      const part = await q(sb.from('devices_v').select('travelPortClientId,computerName,currentUser,currentUserDisplayName,lastScan').eq('account', 'ODIGEO').neq('travelPortClientId', '').neq('travelPortClientId', 'Not found').order('lastScan', { ascending: false, nullsFirst: false }).order('computerName').range(from, from + 999));
+      const f2 = Object.assign({}, filt || {}, { account: 'ODIGEO' });
+      const part = await q(deviceFilters(devBase(u, f2, false).neq('travelPortClientId', '').neq('travelPortClientId', 'Not found').order('lastScan', { ascending: false, nullsFirst: false }).order('computerName').order('serialNumber').range(from, from + 999), text, status, f2));
       rows.push(...part);
       if (part.length < 1000) break;
     }
@@ -538,7 +539,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     const files = Object.assign({}, CLIENT_FORM_TPL);
     files['xl/worksheets/sheet1.xml'] = files['xl/worksheets/sheet1.xml'].replace('__N__', String(rows.length + 1)) + body + '</sheetData><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>';
     const bytes = zipStore(files);
-    await audit('DEVICE_EXPORT', 'Computer', 'client-form', { format: 'xlsx', rows: rows.length, account: 'ODIGEO', form: 'Odigeo_TVP_Client_IDs_View' });
+    await audit('DEVICE_EXPORT', 'Computer', 'client-form', { format: 'xlsx', rows: rows.length, account: 'ODIGEO', form: 'Odigeo_TVP_Client_IDs_View', search: String(text || '').slice(0, 80), status: status || 'ALL' });
     let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
     return { name: 'Odigeo_TVP_Client_IDs_View.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', base64: btoa(bin), rows: rows.length };
   }
