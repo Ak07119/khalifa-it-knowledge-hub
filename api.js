@@ -379,8 +379,9 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     if (f.account === 'ODIGEO' && f.kind === 'WFH') query = query.or('computerName.ilike.*-L,computerName.ilike.L-*,computerName.ilike.D-*').not('computerName', 'ilike', '*-TRN');
     else if (f.account === 'ODIGEO' && f.kind === 'WFS') query = query.ilike('computerName', '*-ODA').not('computerName', 'ilike', 'L-*').not('computerName', 'ilike', 'D-*');
     else if (f.account === 'ODIGEO' && f.kind === 'TRN') query = query.ilike('computerName', '*-TRN');
-    else if (f.kind === 'WFH') query = query.or('computerName.ilike.L-*,computerName.ilike.D-*,computerName.ilike.*-L');
-    else if (f.kind === 'WFS') query = query.not('computerName', 'ilike', 'L-*').not('computerName', 'ilike', 'D-*').not('computerName', 'ilike', '*-L');
+    else if (f.kind === 'WFH') query = query.or('computerName.ilike.L-*,computerName.ilike.D-*,computerName.ilike.*-L').not('computerName', 'ilike', 'MACA*');
+    else if (f.kind === 'WFS') query = query.not('computerName', 'ilike', 'L-*').not('computerName', 'ilike', 'D-*').not('computerName', 'ilike', '*-L').not('computerName', 'ilike', 'MACA*');
+    else if (f.kind === 'SRV') query = query.ilike('computerName', 'MACA*').neq('account', 'ODIGEO');
     if (f.ram === 'le4') query = query.lte('ramGB', 4);
     else if (f.ram === '8') query = query.gt('ramGB', 4).lte('ramGB', 8);
     else if (f.ram === '12') query = query.gt('ramGB', 8).lte('ramGB', 12);
@@ -471,7 +472,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
       rows.push(...part);
       if (part.length < 1000) break;
     }
-    rows.forEach(d => { const n = String(d.computerName || ''); d._kind = d.account === 'ODIGEO' ? (/-TRN$/i.test(n) ? 'Training' : (/-L$/i.test(n) || /^[LD]-/i.test(n)) ? 'WFH' : /-ODA$/i.test(n) ? 'WFS' : '') : (/^[LD]-/i.test(n) || /-L$/i.test(n) ? 'WFH' : 'WFS'); });
+    rows.forEach(d => { const n = String(d.computerName || ''); d._kind = d.account === 'ODIGEO' ? (/-TRN$/i.test(n) ? 'Training' : (/-L$/i.test(n) || /^[LD]-/i.test(n)) ? 'WFH' : /-ODA$/i.test(n) ? 'WFS' : '') : (/^MACA/i.test(n) ? 'Server' : /^[LD]-/i.test(n) || /-L$/i.test(n) ? 'WFH' : 'WFS'); });
     rows.forEach(d => { d._cat = ({ GROUP: 'Group', NON_GROUP: 'Non-Group', HQ: 'HQ', IT: 'IT', TRAINING: 'Training' })[d.devCategory] || ''; });
     rows.forEach(d => { d._vpn = d.vpnCert === 'YES' ? 'Yes' : d.vpnCert === 'NO' ? 'No' : ''; });
     rows.forEach(d => { d._disk = d.hasSsd && d.hasHdd ? 'SSD+HDD' : d.hasSsd ? 'SSD' : d.hasHdd ? 'HDD' : ''; });
