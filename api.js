@@ -410,7 +410,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     if (f.tpm === 'ready') query = query.ilike('tpmState', 'ready');
     else if (f.tpm === 'notready') query = query.neq('tpmState', '').not('tpmState', 'ilike', 'ready');
     else if (f.tpm === 'unknown') query = query.eq('tpmState', '');
-    if (f.cat === 'GROUP' || f.cat === 'NON_GROUP' || f.cat === 'HQ' || f.cat === 'IT' || f.cat === 'TRAINING') query = query.eq('devCategory', f.cat);
+    if (f.cat === 'GROUP' || f.cat === 'NON_GROUP' || f.cat === 'HQ' || f.cat === 'IT' || f.cat === 'TRAINING' || f.cat === 'SERVERS') query = query.eq('devCategory', f.cat);
     else if (f.cat === 'none') query = query.eq('devCategory', '');
     if (f.account === 'ODIGEO') {
       const DEF = '("G1234567","G12345678","G123456789","g123456789")';
@@ -473,7 +473,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
       if (part.length < 1000) break;
     }
     rows.forEach(d => { const n = String(d.computerName || ''); d._kind = d.account === 'ODIGEO' ? (/-TRN$/i.test(n) ? 'Training' : (/-L$/i.test(n) || /^[LD]-/i.test(n)) ? 'WFH' : /-ODA$/i.test(n) ? 'WFS' : '') : (/^MACA/i.test(n) ? 'Server' : /^[LD]-/i.test(n) || /-L$/i.test(n) ? 'WFH' : 'WFS'); });
-    rows.forEach(d => { d._cat = ({ GROUP: 'Group', NON_GROUP: 'Non-Group', HQ: 'HQ', IT: 'IT', TRAINING: 'Training' })[d.devCategory] || ''; });
+    rows.forEach(d => { d._cat = ({ GROUP: 'Group', NON_GROUP: 'Non-Group', HQ: 'HQ', IT: 'IT', TRAINING: 'Training', SERVERS: 'Servers' })[d.devCategory] || ''; });
     rows.forEach(d => { d._vpn = d.vpnCert === 'YES' ? 'Yes' : d.vpnCert === 'NO' ? 'No' : ''; });
     rows.forEach(d => { d._disk = d.hasSsd && d.hasHdd ? 'SSD+HDD' : d.hasSsd ? 'SSD' : d.hasHdd ? 'HDD' : ''; });
     return rows;
