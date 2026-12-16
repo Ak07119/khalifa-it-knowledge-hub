@@ -2,7 +2,9 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
   const hex=/^[0-9A-Fa-f]{4}_[0-9A-Fa-f]{4}_.*\.$/;const isHex=x=>hex.test(x.diskSerial||'');const skip=new Set();const out=[];
   list.forEach((a,i)=>{if(!isHex(a))return;const j=list.findIndex((b,k)=>k!==i&&!skip.has(k)&&!isHex(b)&&(b.pdqDiskId||'')===(a.diskSerial||'')&&(b.model||'')===(a.model||'')&&String(b.sizeGB||'')===String(a.sizeGB||''));
   if(j>=0){skip.add(i);const b=list[j];const m=Object.assign({},a);Object.keys(b).forEach(k=>{if(b[k]!==''&&b[k]!=null)m[k]=b[k]});m.smartStatus=a.smartStatus||b.smartStatus;m.physicalType=a.physicalType||b.physicalType;list[j]=m}});
-  list.forEach((x,i)=>{if(skip.has(i))return;out.push(isHex(x)?Object.assign({},x,{diskSerial:'',noRealSerial:true}):x)});
+  /* the CrystalDiskInfo (Health) report holds the real disk serials: when this device has it, a PDQ hex id left unpaired is not shown */
+  const hasCrystal=list.some((x,i)=>!skip.has(i)&&!isHex(x)&&((x.healthPercent||'')!==''||(x.healthStatus||'')!==''));
+  list.forEach((x,i)=>{if(skip.has(i))return;if(isHex(x)&&hasCrystal)return;out.push(isHex(x)?Object.assign({},x,{diskSerial:'',noRealSerial:true}):x)});
   return out};
 /* Khalifa IT Knowledge Hub — browser API layer backed by Supabase.
  * Replaces the old Apps Script `apiDispatch`. The UI keeps calling
