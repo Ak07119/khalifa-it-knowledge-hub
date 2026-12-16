@@ -765,7 +765,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     try { const cat = await q(sb.from('devices_v').select('devCode,devCategory,devCategoryLabel').eq('serialNumber', serial).maybeSingle()); if (cat) Object.assign(device, cat); } catch (e) { /* category is optional */ }
     const isAdmin = u.role === 'ADMIN';
     const [disks, apps, bitlocker, driveSpace, windows, history] = await Promise.all([
-      q(sb.from('disks').select('*').eq('serialNumber', serial)),
+      q(sb.from('disks').select('*').eq('serialNumber', serial).not('active', 'is', false)),
       fetchAll(() => sb.from('software').select('*').eq('serialNumber', serial).eq('presentInLatest', true).order('name')),
       isAdmin ? q(sb.from('bitlocker').select('*').eq('serialNumber', serial)) : Promise.resolve([]),
       q(sb.from('drive_space').select('*').eq('serialNumber', serial)),
