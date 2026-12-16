@@ -436,6 +436,35 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     }
     return sb.from('devices_v').select('*', withCount ? { count: 'exact' } : undefined);
   }
+  // Software filter summary inside the current search, tab and filters (global numbers when nothing else narrows the list)
+  async function apiSoftwareSummaryFor(token, name, text, status, filt) {
+    const u = await need(['ADMIN', 'IT_TEAM', 'ODIGEO']);
+    name = String(name || '').slice(0, 120);
+    filt = filt || {};
+    const acct = filt.account ? String(filt.account).slice(0, 20) : '';
+    const narrowing = Object.keys(filt).filter(k => ['sw', 'swMode', 'swVer', 'account', 'sort'].indexOf(k) < 0 && filt[k] !== '' && filt[k] != null && filt[k] !== false && filt[k] !== 'ALL');
+    const narrowed = String(text || '').trim() !== '' || (status && status !== 'ALL') || narrowing.length > 0;
+    if (!narrowed) { const g = await q(sb.rpc('kh_software_summary', { p_name: name, p_account: acct })); g.filtered = false; return g; }
+    const noSw = Object.assign({}, filt, { sw: '', swMode: '', swVer: '' });
+    const withSw = m => Object.assign({}, filt, { sw: name, swMode: m, swVer: '' });
+    const count = async f => { const r = await deviceFilters(devBase(u, f, true).range(0, 0), text, status, f); if (r.error) fail(r.error); return Number(r.count) || 0; };
+    const [all, installed, notInstalled] = await Promise.all([count(noSw), count(withSw('INSTALLED')), count(withSw('NOT_INSTALLED'))]);
+    let versions = [];
+    if (installed > 0 && installed <= 20000) {
+      const serials = [], fi = withSw('INSTALLED');
+      for (let from = 0; from < installed; from += 1000) {
+        const part = await q(deviceFilters(devBase(u, fi, false).select('serialNumber').order('serialNumber').range(from, from + 999), text, status, fi));
+        serials.push(...part.map(x => x.serialNumber));
+        if (part.length < 1000) break;
+      }
+      const tally = {};
+      for (let i = 0; i < serials.length; i += 2000) {
+        (await q(sb.rpc('kh_software_version_counts', { p_name: name, p_serials: serials.slice(i, i + 2000) }))).forEach(x => { tally[x.version] = (tally[x.version] || 0) + Number(x.devices || 0); });
+      }
+      versions = Object.keys(tally).map(v => ({ v, c: tally[v] })).sort((a, b) => b.c - a.c || a.v.localeCompare(b.v)).slice(0, 30);
+    }
+    return { installed, notInstalled, total: installed + notInstalled, noReport: Math.max(0, all - installed - notInstalled), allDevices: all, versions, filtered: true };
+  }
   async function apiSoftwareSuggest(token, text, account) { await need(['ADMIN', 'IT_TEAM', 'ODIGEO']); return q(sb.rpc('kh_software_suggest', { p_q: String(text || '').slice(0, 80), p_account: String(account || '').slice(0, 20) })); }
   async function apiSoftwareList(token, text, sort, offset, limit) { await need(['ADMIN']); return q(sb.rpc('kh_software_list', { p_q: String(text || '').slice(0, 80), p_sort: sort === 'NAME' ? 'NAME' : 'DEVICES', p_limit: Math.min(Number(limit) || 50, 200), p_offset: Math.max(Number(offset) || 0, 0) })); }
   async function apiSoftwareSummary(token, name, account) { await need(['ADMIN', 'IT_TEAM', 'ODIGEO']); return q(sb.rpc('kh_software_summary', { p_name: String(name || '').slice(0, 120), p_account: String(account || '').slice(0, 20) })); }
@@ -1150,7 +1179,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     apiLogin, apiResume, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
     apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiExportClientForm, apiDeviceCounts, apiDeviceFacets, apiAccountFreshness, apiSetDeviceStatus, apiUsage, apiCreatorCard, apiItActivity, apiRoleActivity, apiNoSerialList, apiAdStaleSummary, apiAdHistory, apiAdHistoryExport, apiAdStaleList, apiAdStaleExport,
     apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminUpdateUser, apiAdminDeleteUser, apiAdminRules, apiAdminHistory,
-    apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiSoftwareSuggest, apiSoftwareSummary, apiSoftwareList, apiExportSoftwareList, apiHeartbeat, apiLiveUsers, apiLiveUserActions, apiKillSession, apiKillUserSessions, apiBackupState, apiBackupSave, apiBackupRequest, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
+    apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiSoftwareSuggest, apiSoftwareSummary, apiSoftwareSummaryFor, apiSoftwareList, apiExportSoftwareList, apiHeartbeat, apiLiveUsers, apiLiveUserActions, apiKillSession, apiKillUserSessions, apiBackupState, apiBackupSave, apiBackupRequest, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
     apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto, apiCreatorCard,
     apiPreviewManualImport, apiRunManualImport, apiContinueManualImport, apiGetActiveManualImport,
     apiSaveLogo, apiGetLogo, apiGetBitLocker
