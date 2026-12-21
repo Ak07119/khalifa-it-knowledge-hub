@@ -375,6 +375,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     if (status === 'ACTIVE' || status === 'MISSING' || status === 'RETIRED') query = query.eq('status', status);
     if (status === 'DUPCLIENT') query = query.gt('tpDupCount', 1);   // Odigeo: same real Travel Port Client ID on 2+ devices (defaults / empty excluded)
     if (status === 'USERMISMATCH') query = query.eq('userMismatch', true).eq('status', 'ACTIVE');   // WFH L-/D- device in the latest report whose last logged-on user is not the user in its name (IT xxadmin accounts excluded)
+    if (status === 'TYPEMISMATCH') query = query.eq('typeMismatch', true).eq('status', 'ACTIVE');   // WFH device in the latest report named L- but a Desktop model, or D- but a Laptop model
     const terms = String(text || '').replace(/[,()*%\\"]/g, ' ').trim().split(/\s+/).filter(Boolean).slice(0, 6);
     for (const t of terms) query = query.or(['serialNumber', 'computerName', 'model', 'currentUser', 'currentUserDisplayName', 'ipAddress', 'manufacturer', 'travelPortClientId'].map(c => c + '.ilike.*' + t + '*').join(','));
     f = f || {};
@@ -590,6 +591,11 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
       }
       rows.forEach(d => { d._sw = sw.exact ? sw.name : 'Contains "' + sw.name + '"'; d._swVer = sw.mode === 'NOT_INSTALLED' ? 'Not installed' : [...(vers[d.serialNumber] || [])].sort().join(', '); });
       cols = cols.concat([['Software', '_sw'], ['Installed version', '_swVer']]);
+    }
+    if (status === 'TYPEMISMATCH') {
+      // WFH wrong type: what the device really is and the name it should have
+      rows.forEach(d => { d._hw = ({ DESKTOP: 'Desktop', LAPTOP: 'Laptop' })[d.hwType] || ''; });
+      cols = cols.concat([['Device type (from model)', '_hw'], ['Suggested name', 'suggestedName']]);
     }
     const aoa = [cols.map(c => c[0])].concat(rows.map(d => cols.map(c => d[c[1]] == null ? '' : String(d[c[1]]))));
     const name = (odi ? 'Odigeo_Account_Inventory_' : 'Computer_Inventory_') + stampNow() + '.' + format;
@@ -822,7 +828,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     }
     const device = await q(sb.from('devices').select('*').eq('serialNumber', serial).maybeSingle());
     if (!device) throw new Error('Device not found');
-    try { const cat = await q(sb.from('devices_v').select('devCode,devCategory,devCategoryLabel').eq('serialNumber', serial).maybeSingle()); if (cat) Object.assign(device, cat); } catch (e) { /* category is optional */ }
+    try { const cat = await q(sb.from('devices_v').select('devCode,devCategory,devCategoryLabel,hwType,typeMismatch,suggestedName').eq('serialNumber', serial).maybeSingle()); if (cat) Object.assign(device, cat); } catch (e) { /* category is optional */ }
     const isAdmin = u.role === 'ADMIN';
     const [disks, apps, bitlocker, driveSpace, windows, history] = await Promise.all([
       q(sb.from('disks').select('*').eq('serialNumber', serial).not('active', 'is', false)),
