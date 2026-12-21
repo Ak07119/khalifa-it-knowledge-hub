@@ -374,6 +374,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
   function deviceFilters(query, text, status, f) {
     if (status === 'ACTIVE' || status === 'MISSING' || status === 'RETIRED') query = query.eq('status', status);
     if (status === 'DUPCLIENT') query = query.gt('tpDupCount', 1);   // Odigeo: same real Travel Port Client ID on 2+ devices (defaults / empty excluded)
+    if (status === 'USERMISMATCH') query = query.eq('userMismatch', true);   // L-/D- device whose last logged-on user is not the user in its name (IT xxadmin accounts excluded)
     const terms = String(text || '').replace(/[,()*%\\"]/g, ' ').trim().split(/\s+/).filter(Boolean).slice(0, 6);
     for (const t of terms) query = query.or(['serialNumber', 'computerName', 'model', 'currentUser', 'currentUserDisplayName', 'ipAddress', 'manufacturer', 'travelPortClientId'].map(c => c + '.ilike.*' + t + '*').join(','));
     f = f || {};
