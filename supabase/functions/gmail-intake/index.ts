@@ -52,6 +52,27 @@ function parseGrid(bytes: Uint8Array, fileName: string): string[][] {
   return (XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: "", blankrows: true }) as any[][])
     .map((r) => r.map(cellStr));
 }
+// Shift schedule workbooks can start with chart sheets: use the sheet that holds the "Date" header
+// (prefer the one named in the file name, e.g. "December 2026", then the first visible one).
+function parseShiftGrid(bytes: Uint8Array, fileName: string): string[][] {
+  if (ext(fileName) === "csv") return parseGrid(bytes, fileName);
+  const wb: any = XLSX.read(bytes, { type: "array", cellDates: true, dense: true, cellFormula: false, cellHTML: false, cellNF: false, cellStyles: false, cellText: false });
+  const norm = (x: string) => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const base = norm(String(fileName || "").replace(/\.[^.]+$/, ""));
+  const cands: any[] = [];
+  (wb.SheetNames || []).forEach((n: string, i: number) => {
+    try {
+      const ws = wb.Sheets[n];
+      if (!ws || ws["!type"] === "chart") return;
+      const rows = (XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: "", blankrows: true }) as any[][]).map((r) => r.map(cellStr));
+      if (!rows.slice(0, 15).some((r) => /^\s*date/i.test(String((r && r[0]) || "")))) return;
+      const hidden = !!(wb.Workbook && wb.Workbook.Sheets && wb.Workbook.Sheets[i] && wb.Workbook.Sheets[i].Hidden);
+      cands.push({ rows, hidden, inName: !!norm(n) && base.includes(norm(n)) });
+    } catch { /* skip unreadable sheet */ }
+  });
+  const c = cands.find((x) => x.inName && !x.hidden) || cands.find((x) => !x.hidden) || cands[0];
+  return c ? c.rows : [];
+}
 const rowEmpty = (row: string[]) => !row || row.every((v) => v === "" || v == null);
 
 function ruleMatches(r: any, from: string, subject: string, name: string): boolean {
@@ -262,7 +283,7 @@ Deno.serve(async (req: Request) => {
 
           if (rule.reportFamily === "SHIFT_SCHEDULE" && IMPORTABLE.includes(ext(att.filename))) {
             // monthly shift schedule: the whole sheet grid goes to the database, which finds the header, people and days
-            const { data: sr, error: se } = await admin.rpc("kh_import_shift", { p_grid: parseGrid(bytes, att.filename), p_source: att.filename, p_msg: id });
+            const { data: sr, error: se } = await admin.rpc("kh_import_shift", { p_grid: parseShiftGrid(bytes, att.filename), p_source: att.filename, p_msg: id });
             if (se) throw new Error(se.message);
             read = Number(sr?.days || 0); merged = Number(sr?.assignments || 0); exceptions = 0;
             status = "IMPORTED";

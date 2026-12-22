@@ -1086,7 +1086,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     if (v instanceof Date) return isNaN(v.getTime()) ? '' : v.toISOString().slice(0, 19);
     return String(v);
   }
-  async function parseGrid(bytes, fileName) {
+  async function parseGrid(bytes, fileName, pickShift) {
     await loadXlsx();
     const e = ext(fileName);
     let wb;
@@ -1096,6 +1096,24 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
       wb = window.XLSX.read(text, { type: 'string', raw: true });
     } else {
       wb = window.XLSX.read(bytes, { type: 'array', cellDates: true });
+    }
+    if (pickShift && e !== 'csv') {
+      // shift schedule workbooks can start with chart sheets: use the sheet with the "Date" header
+      const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      const base = norm(String(fileName || '').replace(/\.[^.]+$/, ''));
+      const cands = [];
+      wb.SheetNames.forEach((n, i) => {
+        try {
+          const s = wb.Sheets[n];
+          if (!s || s['!type'] === 'chart') return;
+          const rows = window.XLSX.utils.sheet_to_json(s, { header: 1, raw: true, defval: '', blankrows: true }).map(r => r.map(cellStr));
+          if (!rows.slice(0, 15).some(r => /^\s*date/i.test(String((r && r[0]) || '')))) return;
+          const hidden = !!(wb.Workbook && wb.Workbook.Sheets && wb.Workbook.Sheets[i] && wb.Workbook.Sheets[i].Hidden);
+          cands.push({ rows, hidden, inName: !!norm(n) && base.indexOf(norm(n)) >= 0 });
+        } catch (x) { /* skip unreadable sheet */ }
+      });
+      const c = cands.find(x => x.inName && !x.hidden) || cands.find(x => !x.hidden) || cands[0];
+      return c ? c.rows : [];
     }
     const ws = wb.Sheets[wb.SheetNames[0]];
     if (!ws) return [];
@@ -1231,7 +1249,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     if (['csv', 'xls', 'xlsx'].indexOf(ext(fileName)) < 0) throw new Error('Choose the Excel schedule file (.xlsx).');
     const bytes = b64ToBytes(b64);
     if (bytes.length > 10 * 1024 * 1024) throw new Error('File exceeds 10 MB.');
-    const grid = await parseGrid(bytes, fileName);
+    const grid = await parseGrid(bytes, fileName, true);
     const r = await q(sb.rpc('kh_import_shift', { p_grid: grid, p_source: String(fileName || '').slice(0, 200), p_msg: 'MANUAL' }));
     let storagePath = '';
     try {
