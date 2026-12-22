@@ -4,7 +4,7 @@
   "short_name": "Khalifa Hub",
   "description": "Private IT knowledge portal, computer inventory and PDQ reporting.",
   "start_url": "./index.html",
-  "scope": "./",
+  "scope": "./index.html",
   "display": "standalone",
   "background_color": "#061426",
   "theme_color": "#061426",
