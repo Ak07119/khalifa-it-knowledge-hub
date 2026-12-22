@@ -260,7 +260,13 @@ Deno.serve(async (req: Request) => {
             if (up.error) throw new Error("Archive upload failed: " + up.error.message);
           }
 
-          if (rule.reportFamily !== "ARCHIVE_ONLY" && IMPORTABLE.includes(ext(att.filename))) {
+          if (rule.reportFamily === "SHIFT_SCHEDULE" && IMPORTABLE.includes(ext(att.filename))) {
+            // monthly shift schedule: the whole sheet grid goes to the database, which finds the header, people and days
+            const { data: sr, error: se } = await admin.rpc("kh_import_shift", { p_grid: parseGrid(bytes, att.filename), p_source: att.filename, p_msg: id });
+            if (se) throw new Error(se.message);
+            read = Number(sr?.days || 0); merged = Number(sr?.assignments || 0); exceptions = 0;
+            status = "IMPORTED";
+          } else if (rule.reportFamily !== "ARCHIVE_ONLY" && IMPORTABLE.includes(ext(att.filename))) {
             const grid = ext(att.filename) === "xlsx" ? (startRow > 0 ? xlsxRows(bytes, 2, startRow) : xlsxRows(bytes)) : parseGrid(bytes, att.filename);
             const r = await importRows(admin, rule, grid, att.filename, id, chunked ? CHUNK_ROWS : 0);
             if (chunked && !r.done) {

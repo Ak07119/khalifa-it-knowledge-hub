@@ -21,7 +21,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
   const IDLE_MIN = Number(cfg.IDLE_MINUTES) || 15;
   const ALL = ['ADMIN', 'CONTRIBUTOR', 'VIEWER'];
   const INV = ALL.concat(['IT_TEAM', 'ODIGEO']); // inventory-only roles (read-only device data); ODIGEO is limited to Odigeo devices by the database
-  const FAMILIES = ['ARCHIVE_ONLY', 'MASTER', 'APPLICATIONS_GROUPED', 'BITLOCKER', 'DISK', 'DISK_HEALTH', 'WINDOWS_KEY', 'DRIVE_SPACE', 'AD_STALE', 'APPLICATIONS', 'TPM_CERT'];
+  const FAMILIES = ['ARCHIVE_ONLY', 'MASTER', 'APPLICATIONS_GROUPED', 'BITLOCKER', 'DISK', 'DISK_HEALTH', 'WINDOWS_KEY', 'DRIVE_SPACE', 'AD_STALE', 'APPLICATIONS', 'TPM_CERT', 'SHIFT_SCHEDULE'];
 
   const configured = cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY &&
     !/YOUR-PROJECT-REF|YOUR-ANON/.test(cfg.SUPABASE_URL + cfg.SUPABASE_ANON_KEY);
@@ -705,7 +705,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     return query;
   }
   async function apiCreatorCard() {
-    await need(INV);
+    await need(INV.concat(['SHIFT']));
     const card = await q(sb.rpc('kh_creator_card'));
     if (!card) return null;
     let photo = null;
@@ -1134,6 +1134,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
       throw new Error('Master mapping must map Computer Serial Number to serialNumber.');
     }
     if (['csv', 'xls', 'xlsx'].indexOf(ext(fileName)) < 0) throw new Error('Unsupported report file type.');
+    if (family === 'SHIFT_SCHEDULE') { const r = await apiImportShift(token, b64, fileName); return { jobId: '', sourceName: fileName, totalDataRows: r.days, nextSourceRow: 0, added: r.days, updated: 0, exceptions: 0, status: 'COMPLETED', processedRows: r.days }; }
     const bytes = b64ToBytes(b64);
     if (bytes.length > 10 * 1024 * 1024) throw new Error('Import file exceeds 10 MB.');
     const grid = await parseGrid(bytes, fileName);
@@ -1211,6 +1212,40 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     return null;
   }
 
+  // ---------------------------------------------------------------- shift schedule (ADMIN + the shared IT-Shift account)
+  const SHIFT_ROLES = ['ADMIN', 'SHIFT'];
+  async function apiShiftMonths() {
+    await need(SHIFT_ROLES);
+    return q(sb.rpc('kh_shift_months'));
+  }
+  async function apiShiftSchedule(token, month) {
+    await need(SHIFT_ROLES);
+    const m = String(month || '').slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(m)) throw new Error('Invalid month.');
+    const r = await q(sb.from('shift_schedules').select('data,importedAt,sourceName').eq('month', m + '-01').maybeSingle());
+    if (r) audit('SHIFT_VIEW', 'ShiftSchedule', m, {});
+    return r;
+  }
+  async function apiImportShift(token, b64, fileName) {
+    await need(['ADMIN']);
+    if (['csv', 'xls', 'xlsx'].indexOf(ext(fileName)) < 0) throw new Error('Choose the Excel schedule file (.xlsx).');
+    const bytes = b64ToBytes(b64);
+    if (bytes.length > 10 * 1024 * 1024) throw new Error('File exceeds 10 MB.');
+    const grid = await parseGrid(bytes, fileName);
+    const r = await q(sb.rpc('kh_import_shift', { p_grid: grid, p_source: String(fileName || '').slice(0, 200), p_msg: 'MANUAL' }));
+    let storagePath = '';
+    try {
+      const path = 'manual/' + new Date().toISOString().replace(/[:.]/g, '-') + '_' + String(fileName).replace(/[^\w.\-]+/g, '_');
+      const up = await sb.storage.from('pdq-archive').upload(path, new Blob([bytes]), { upsert: false });
+      if (!up.error) storagePath = path;
+    } catch (e) { /* ignore */ }
+    try {
+      await q(sb.from('import_history').insert({ importId: uuid(), messageId: 'MANUAL', attachmentName: fileName, reportFamily: 'SHIFT_SCHEDULE', ruleId: 'MANUAL',
+        status: 'IMPORTED', rowsRead: Number(r.days || 0), rowsMerged: Number(r.assignments || 0), exceptions: 0, storagePath }));
+    } catch (e) { /* history is best-effort */ }
+    return r;
+  }
+
   // ---------------------------------------------------------------- dispatcher
   const API = {
     apiLogin, apiResume, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
@@ -1219,7 +1254,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiSoftwareSuggest, apiSoftwareSummary, apiSoftwareSummaryFor, apiSoftwareSuggestFor, apiSoftwareList, apiExportSoftwareList, apiHeartbeat, apiLiveUsers, apiLiveUserActions, apiKillSession, apiKillUserSessions, apiBackupState, apiBackupSave, apiBackupRequest, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
     apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto, apiCreatorCard,
     apiPreviewManualImport, apiRunManualImport, apiContinueManualImport, apiGetActiveManualImport,
-    apiSaveLogo, apiGetLogo, apiGetBitLocker
+    apiSaveLogo, apiGetLogo, apiGetBitLocker, apiShiftMonths, apiShiftSchedule, apiImportShift
   };
 
   // Timestamps come back from Postgres as UTC ISO strings; show them like the old

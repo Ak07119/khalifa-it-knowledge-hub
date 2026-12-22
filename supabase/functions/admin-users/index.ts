@@ -34,7 +34,8 @@ Deno.serve(async (req: Request) => {
     }
 
     const body = await req.json().catch(() => ({}));
-    const ROLES = ["ADMIN", "CONTRIBUTOR", "VIEWER", "IT_TEAM", "ODIGEO"];
+    const ROLES = ["ADMIN", "CONTRIBUTOR", "VIEWER", "IT_TEAM", "ODIGEO", "SHIFT"];
+    const FIXED_PW = ["IT_TEAM", "ODIGEO", "SHIFT"]; // shared accounts: the password is set only by an admin
     if (body.action === "update" || body.action === "delete") {
       const target = String(body.email || "").trim().toLowerCase();
       const { data: t } = await admin.from("profiles").select("id,email,role,active").eq("email", target).maybeSingle();
@@ -65,7 +66,7 @@ Deno.serve(async (req: Request) => {
       if (error) return json({ error: error.message }, 400);
       const row: Record<string, unknown> = { role };
       if (name) row.displayName = name;
-      if (password) row.mustChangePassword = !(role === "IT_TEAM" || role === "ODIGEO"); // reset passwords are temporary, except fixed-password roles
+      if (password) row.mustChangePassword = !FIXED_PW.includes(role); // reset passwords are temporary, except fixed-password roles
       const { error: e2 } = await admin.from("profiles").update(row).eq("id", t.id);
       if (e2) return json({ error: e2.message }, 400);
       return json({ ok: true });
@@ -77,7 +78,7 @@ Deno.serve(async (req: Request) => {
     const role = String(body.role || "");
     const password = String(body.password || "");
     if (!email || !/^[^@\s]+@[^@\s]+$/.test(email)) return json({ error: "Valid email is required." }, 400);
-    if (!["ADMIN", "CONTRIBUTOR", "VIEWER", "IT_TEAM", "ODIGEO"].includes(role)) return json({ error: "Invalid role" }, 400);
+    if (!ROLES.includes(role)) return json({ error: "Invalid role" }, 400);
     if (password.length < 14) return json({ error: "Password must be at least 14 characters." }, 400);
 
     const { error } = await admin.auth.admin.createUser({
@@ -86,8 +87,8 @@ Deno.serve(async (req: Request) => {
       email_confirm: true,
       user_metadata: { displayName: name },
       // app_metadata can only be written with the service key; the DB trigger reads it
-      // ODIGEO has a fixed password that only an admin sets or resets (no self-service change).
-      app_metadata: { kh_role: role, kh_active: "true", kh_must_change: role === "IT_TEAM" || role === "ODIGEO" ? "false" : "true" },
+      // IT_TEAM / ODIGEO / SHIFT have a fixed password that only an admin sets or resets (no self-service change).
+      app_metadata: { kh_role: role, kh_active: "true", kh_must_change: FIXED_PW.includes(role) ? "false" : "true" },
     });
     if (error) {
       const msg = /already|registered|exists/i.test(error.message) ? "User already exists." : error.message;
