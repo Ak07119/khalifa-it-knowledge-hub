@@ -1266,15 +1266,17 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
 
   async function apiShiftNotices() {
     await need(SHIFT_ROLES);
-    const since = new Date(Date.now() - 7 * 864e5).toISOString();
-    return q(sb.from('shift_notices').select('id,createdAt,day,person,kind,reason,note,deviceId,cancelled,cancelledAt')
-      .gte('createdAt', since).order('id', { ascending: false }).limit(80));
+    // changes/notices for the last 40 days and every coming day (newest first)
+    const from = new Date(Date.now() - 40 * 864e5).toISOString().slice(0, 10);
+    return q(sb.from('shift_notices').select('id,createdAt,day,person,kind,reason,note,deviceId,cancelled,cancelledAt,newShift,oldShift,swapWith,replacedBy')
+      .gte('day', from).order('id', { ascending: false }).limit(300));
   }
   async function apiShiftNoticeSend(token, o) {
     await need(SHIFT_ROLES);
     o = o || {};
     return q(sb.rpc('kh_shift_notice', { p_person: String(o.person || ''), p_kind: String(o.kind || ''), p_reason: String(o.reason || ''),
-      p_note: String(o.note || ''), p_day: o.day || null, p_device: String(o.device || '') }));
+      p_note: String(o.note || ''), p_day: o.day || null, p_device: String(o.device || ''),
+      p_new_shift: String(o.newShift || ''), p_swap_with: String(o.swapWith || '') }));
   }
   async function apiShiftNoticeCancel(token, id, device) {
     await need(SHIFT_ROLES);

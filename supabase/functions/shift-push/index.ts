@@ -28,6 +28,15 @@ function when(day: string): string {
   if (day === addDays(t, 1)) return "tomorrow";
   return new Date(day + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 }
+// "08:00 am - 4:00 pm smart" -> "8 AM – 4 PM · Smart"; empty -> "Off"
+function label(t: string): string {
+  const v = String(t || "").trim();
+  const m = v.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*(?:-|–|to)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*(.*)$/i);
+  if (!m) return v || "Off";
+  const part = (h: string, mi: string | undefined, ap: string) => String(+h) + (mi && mi !== "00" ? ":" + mi : "") + " " + ap.toUpperCase();
+  const loc = String(m[7] || "").replace(/^[-–·,\s]+/, "").trim();
+  return part(m[1], m[2], m[3]) + " – " + part(m[4], m[5], m[6]) + (loc ? " · " + loc.charAt(0).toUpperCase() + loc.slice(1).toLowerCase() : "");
+}
 function monthLabel(m: string): string {
   return new Date(m + "-01T12:00:00Z").toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
 }
@@ -70,11 +79,22 @@ Deno.serve(async (req: Request) => {
       excludeDevice = n.deviceId || "";
       const tag = "shift-n-" + n.id;
       if (n.cancelled) {
-        msg = { title: `↩️ Cancelled: ${n.person}${n.kind === "ABSENT" ? " is coming " + when(n.day) : " update"}`,
-          body: n.kind === "ABSENT" ? "The earlier \"not coming\" notice was cancelled." : String(n.note || ""), tag, url: "./shifts.html" };
+        const what = n.kind === "ABSENT" ? " is coming " + when(n.day)
+          : n.kind === "CHANGE" ? " shift change · " + when(n.day)
+          : n.kind === "SWAP" ? " ⇄ " + n.swapWith + " swap · " + when(n.day) : " update";
+        const why = n.kind === "ABSENT" ? "The earlier \"not coming\" notice was cancelled."
+          : n.kind === "CHANGE" ? "Back to " + label(n.oldShift)
+          : n.kind === "SWAP" ? "Both are back to their own shifts." : String(n.note || "");
+        msg = { title: `↩️ Cancelled: ${n.person}${what}`, body: why, tag, url: "./shifts.html" };
       } else if (n.kind === "ABSENT") {
         msg = { title: `${ICON[n.reason] || "🚫"} ${n.person} is not coming ${when(n.day)}`,
           body: [n.reason, n.note].filter(Boolean).join(" · ") || "Open the shift schedule", tag, url: "./shifts.html" };
+      } else if (n.kind === "CHANGE") {
+        msg = { title: `🔄 ${n.person} · ${when(n.day)}: ${label(n.newShift)}`,
+          body: ["was " + label(n.oldShift), n.note].filter(Boolean).join(" · "), tag, url: "./shifts.html" };
+      } else if (n.kind === "SWAP") {
+        msg = { title: `🔁 ${n.person} ⇄ ${n.swapWith} swap shifts ${when(n.day)}`,
+          body: [`${n.person}: ${label(n.newShift)}`, `${n.swapWith}: ${label(n.oldShift)}`, n.note].filter(Boolean).join(" · "), tag, url: "./shifts.html" };
       } else {
         msg = { title: `📢 ${n.person}${n.day !== cairoDate() ? " · " + when(n.day) : ""}`, body: String(n.note || ""), tag, url: "./shifts.html" };
       }
