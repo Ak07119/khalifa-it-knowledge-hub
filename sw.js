@@ -18,7 +18,7 @@ self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (x) { d = { title: 'IT Shift Schedule', body: e.data ? e.data.text() : '' }; }
   e.waitUntil(self.registration.showNotification(d.title || 'IT Shift Schedule', {
-    body: d.body || '', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png',
+    body: d.body || '', icon: d.icon || 'icons/shift-192.png', badge: 'icons/icon-192.png',
     tag: d.tag || undefined, renotify: !!d.tag, data: { url: d.url || './shifts.html' },
   }));
 });
