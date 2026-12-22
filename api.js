@@ -864,7 +864,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     await need(['ADMIN']);
     const e = String(email || '').trim().toLowerCase();
     if (!e || !/@/.test(e)) throw new Error('Valid email is required.');
-    if (['ADMIN', 'CONTRIBUTOR', 'VIEWER', 'IT_TEAM', 'ODIGEO'].indexOf(role) < 0) throw new Error('Invalid role');
+    if (['ADMIN', 'CONTRIBUTOR', 'VIEWER', 'IT_TEAM', 'ODIGEO', 'SHIFT'].indexOf(role) < 0) throw new Error('Invalid role');
     if (!password || String(password).length < 14) throw new Error('Password must be at least 14 characters.');
     await invokeFn('admin-users', { action: 'create', email: e, name: String(name || e).trim(), role, password: String(password) });
     await audit('USER_CREATE', 'User', e, { role });
@@ -873,7 +873,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
   async function apiAdminUpdateUser(token, email, name, role, password) {
     await need(['ADMIN']);
     const e = String(email || '').trim().toLowerCase();
-    if (['ADMIN', 'CONTRIBUTOR', 'VIEWER', 'IT_TEAM', 'ODIGEO'].indexOf(role) < 0) throw new Error('Invalid role');
+    if (['ADMIN', 'CONTRIBUTOR', 'VIEWER', 'IT_TEAM', 'ODIGEO', 'SHIFT'].indexOf(role) < 0) throw new Error('Invalid role');
     if (password && String(password).length < 14) throw new Error('Password must be at least 14 characters.');
     await invokeFn('admin-users', { action: 'update', email: e, name: String(name || '').trim(), role, password: password ? String(password) : '' });
     await audit('USER_UPDATE', 'User', e, { role, passwordReset: !!password });
