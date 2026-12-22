@@ -1246,6 +1246,23 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     return r;
   }
 
+  async function apiShiftNotices() {
+    await need(SHIFT_ROLES);
+    const since = new Date(Date.now() - 7 * 864e5).toISOString();
+    return q(sb.from('shift_notices').select('id,createdAt,day,person,kind,reason,note,deviceId,cancelled,cancelledAt')
+      .gte('createdAt', since).order('id', { ascending: false }).limit(80));
+  }
+  async function apiShiftNoticeSend(token, o) {
+    await need(SHIFT_ROLES);
+    o = o || {};
+    return q(sb.rpc('kh_shift_notice', { p_person: String(o.person || ''), p_kind: String(o.kind || ''), p_reason: String(o.reason || ''),
+      p_note: String(o.note || ''), p_day: o.day || null, p_device: String(o.device || '') }));
+  }
+  async function apiShiftNoticeCancel(token, id, device) {
+    await need(SHIFT_ROLES);
+    return q(sb.rpc('kh_shift_notice_cancel', { p_id: Number(id), p_device: String(device || '') }));
+  }
+
   // ---------------------------------------------------------------- dispatcher
   const API = {
     apiLogin, apiResume, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
@@ -1254,7 +1271,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiSoftwareSuggest, apiSoftwareSummary, apiSoftwareSummaryFor, apiSoftwareSuggestFor, apiSoftwareList, apiExportSoftwareList, apiHeartbeat, apiLiveUsers, apiLiveUserActions, apiKillSession, apiKillUserSessions, apiBackupState, apiBackupSave, apiBackupRequest, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
     apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto, apiCreatorCard,
     apiPreviewManualImport, apiRunManualImport, apiContinueManualImport, apiGetActiveManualImport,
-    apiSaveLogo, apiGetLogo, apiGetBitLocker, apiShiftMonths, apiShiftSchedule, apiImportShift
+    apiSaveLogo, apiGetLogo, apiGetBitLocker, apiShiftMonths, apiShiftSchedule, apiImportShift, apiShiftNotices, apiShiftNoticeSend, apiShiftNoticeCancel
   };
 
   // Timestamps come back from Postgres as UTC ISO strings; show them like the old
