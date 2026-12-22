@@ -36,7 +36,7 @@
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js"></script>
-<script src="api.js?v=68b30d61"></script>
+<script src="api.js?v=a12f0cd4"></script>
 </head><body>
 <div id="loginView"><header class="topbrand"><div class="logo"><img class="brandLogo" alt="Logo" src="inv-logo.png"></div><div><div class="brandname">IT Shift Schedule</div><div class="brandtag">IT Support team</div></div></header>
 <div class="loginbox"><div class="panel"><div class="logo" style="margin:auto"><img class="brandLogo" alt="Logo" src="inv-logo.png"></div><h2>IT Shift Schedule</h2>
@@ -181,6 +181,7 @@ async function shUpload(inp){const f=inp.files&&inp.files[0];inp.value='';if(!f)
 async function shiftsPage(){shInjectCss();const main=document.getElementById('main');if(main&&!main.innerHTML.includes('shtabs'))main.innerHTML='<p class="muted" style="padding:16px">Loading schedule…</p>';
  const ms=await runApi('apiShiftMonths',token);shSt.months=(ms||[]).map(x=>x.month);const now=shCairoNow(),cur=now.date.slice(0,7);
  if(!shSt.month||!shSt.months.includes(shSt.month))shSt.month=shSt.months.includes(cur)?cur:(shSt.months[0]||'');
+ if(!shSt.pushChecked){shSt.pushChecked=true;shPushEnsure(false)}
  await Promise.all([shPoll(true),shSt.month?shLoad(shSt.month):null,shEnsure([shAddDays(now.date,-1),now.date,shAddDays(now.date,1)])]);
  if(!shDay(now.date)&&shSt.view==='today'&&shSt.month)shSt.view='month';shRender();
  clearInterval(window.shTimer);window.shTimer=setInterval(shTick,60000);if(!window.shVisHooked){window.shVisHooked=true;document.addEventListener('visibilitychange',()=>{if(!document.hidden)shTick()})}}
@@ -201,13 +202,27 @@ function shAgo(t){const s=(Date.now()-new Date(t).getTime())/1000;if(s<60)return
 function shUnread(){const seen=+(shLS('khShiftSeen')||0),me=shDev();return (shSt.notices||[]).filter(n=>n.id>seen&&!n.cancelled&&n.deviceId!==me).length}
 function shBellHtml(){const u=shUnread();return `🔔 Notices${u?`<span class="shbadge">${u}</span>`:''}`}
 function shNoticeBanner(d){const l=(shSt.notices||[]).filter(n=>!n.cancelled&&n.day===d).sort((a,b)=>a.id-b.id);if(!l.length)return '';return `<div class="shbanner">${l.map(n=>`<div>${shIcon(n)} <b>${esc(n.kind==='ABSENT'?n.person+' — not coming':n.person)}</b>${shNoticeBody(n)?' · '+esc(shNoticeBody(n)):''}</div>`).join('')}</div>`}
-function shOsNotify(title,body){try{if(!('Notification' in window)||Notification.permission!=='granted')return;const o={body,icon:'icons/icon-192.png',badge:'icons/icon-192.png',tag:'shift-'+title};const plain=()=>{try{new Notification(title,o)}catch(e){}};if(navigator.serviceWorker&&navigator.serviceWorker.getRegistration)navigator.serviceWorker.getRegistration().then(r=>{if(r&&r.showNotification)r.showNotification(title,o);else plain()}).catch(plain);else plain()}catch(e){}}
-async function shEnableNotif(){if(!('Notification' in window))return toast('This browser has no notifications. On iPhone: Share → Add to Home Screen, then open it from there.');const p=await Notification.requestPermission();toast(p==='granted'?'Notifications are on for this device':'Notifications are blocked: allow them in the browser settings');if(p==='granted')shOsNotify('🔔 IT Shift Schedule','Notifications are on for this device');shNoticesOpen()}
+function shOsNotify(title,body,tag){try{if(!('Notification' in window)||Notification.permission!=='granted')return;const o={body,icon:'icons/icon-192.png',badge:'icons/icon-192.png',tag:tag||('shift-'+title)};const plain=()=>{try{new Notification(title,o)}catch(e){}};if(navigator.serviceWorker&&navigator.serviceWorker.getRegistration)navigator.serviceWorker.getRegistration().then(r=>{if(r&&r.showNotification)r.showNotification(title,o);else plain()}).catch(plain);else plain()}catch(e){}}
+function shU8(s){const t=String(s).replace(/-/g,'+').replace(/_/g,'/');const b=atob(t+'='.repeat((4-t.length%4)%4));const o=new Uint8Array(b.length);for(let i=0;i<b.length;i++)o[i]=b.charCodeAt(i);return o}
+function shPushSupported(){return 'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window}
+async function shPushEnsure(loud){try{if(!shPushSupported()||Notification.permission!=='granted')return false;
+ const reg=await navigator.serviceWorker.register('sw.js');await navigator.serviceWorker.ready;
+ const key=shSt.pushKey||(shSt.pushKey=await runApi('apiPushKey'));if(!key)return false;
+ let sub=await reg.pushManager.getSubscription();
+ if(sub){let cur='';try{const k=sub.options&&sub.options.applicationServerKey;if(k)cur=btoa(String.fromCharCode.apply(null,Array.from(new Uint8Array(k)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}catch(e){}if(cur&&cur!==key){await sub.unsubscribe();sub=null}}
+ if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:shU8(key)});
+ const j=sub.toJSON();await runApi('apiPushSubscribe',token,{endpoint:j.endpoint,p256dh:j.keys&&j.keys.p256dh,auth:j.keys&&j.keys.auth},shDev(),navigator.userAgent);
+ shSt.pushOn=true;return true}catch(e){shSt.pushOn=false;if(loud)toast('Background notifications could not be turned on: '+(e.message||e));return false}}
+async function shEnableNotif(){if(!('Notification' in window))return toast('This browser has no notifications. On iPhone: Share → Add to Home Screen, then open it from there.');const p=await Notification.requestPermission();
+ if(p!=='granted'){toast('Notifications are blocked: allow them for this site in the browser settings');return shNoticesOpen()}
+ const ok=await shPushEnsure(true);toast(ok?'Notifications are on for this device, even when the page is closed ✓':'Notifications are on while the page is open');shNoticesOpen()}
+async function shPushTest(){try{await runApi('apiPushTest',token,shDev());toast('Test sent: it should arrive in a few seconds')}catch(e){toast(e.message||String(e))}}
+async function shPushOff(){try{const reg=await navigator.serviceWorker.getRegistration();const sub=reg&&await reg.pushManager.getSubscription();if(sub){await runApi('apiPushUnsubscribe',token,sub.endpoint);await sub.unsubscribe()}shSt.pushOn=false;toast('Notifications are off for this device')}catch(e){toast(e.message||String(e))}shNoticesOpen()}
 async function shPoll(first){try{const list=await runApi('apiShiftNotices',token);shSt.notices=list||[];const me=shDev(),mx=shSt.notices.reduce((a,n)=>Math.max(a,n.id),0);let last=+(shLS('khShiftNotified')||0);
  if(first&&!shLS('khShiftNotified')){shLS('khShiftNotified',String(mx));last=mx}
  const fresh=shSt.notices.filter(n=>n.id>last&&!n.cancelled&&n.deviceId!==me).sort((a,b)=>a.id-b.id);
  if(mx>last)shLS('khShiftNotified',String(mx));
- if(fresh.length){fresh.slice(-3).forEach(n=>shOsNotify(shIcon(n)+' '+shNoticeTitle(n),shNoticeBody(n)||'IT Shift Schedule'));const f=fresh[fresh.length-1];toast(shIcon(f)+' '+shNoticeTitle(f)+(fresh.length>1?` (+${fresh.length-1} more)`:''))}
+ if(fresh.length){if(!shSt.pushOn)fresh.slice(-3).forEach(n=>shOsNotify(shIcon(n)+' '+shNoticeTitle(n),shNoticeBody(n)||'IT Shift Schedule','shift-n-'+n.id));const f=fresh[fresh.length-1];toast(shIcon(f)+' '+shNoticeTitle(f)+(fresh.length>1?` (+${fresh.length-1} more)`:''))}
  const b=document.getElementById('shBell');if(b)b.innerHTML=shBellHtml();return fresh.length}catch(e){return 0}}
 async function shTick(){if(!document.querySelector('.shtabs'))return;await shPoll();if(document.hidden)return;const md=document.getElementById('shModal');if(md&&md.style.display==='flex')return;if(['today','day','person'].includes(shSt.view))shRender()}
 function shModal(html){let md=document.getElementById('shModal');if(!md){md=document.createElement('div');md.id='shModal';md.onclick=e=>{if(e.target===md)shModalClose()};document.body.appendChild(md)}md.innerHTML=`<div class="shmbox"><button class="shmx" onclick="shModalClose()" aria-label="Close">×</button>${html}</div>`;md.style.display='flex'}
@@ -216,7 +231,8 @@ function shNoticeRow(n){const mine=n.deviceId===shDev(),admin=profile&&profile.r
  return `<div class="shnrow${n.cancelled?' off':''}"><span class="ic">${shIcon(n)}</span><div style="flex:1;min-width:0"><div class="t">${esc(shNoticeTitle(n))}${n.cancelled?' <span class="tiny muted">(cancelled)</span>':''}</div>${shNoticeBody(n)?`<div class="b">${esc(shNoticeBody(n))}</div>`:''}<div class="tiny muted">${esc(shAgo(n.createdAt))}${mine?' · sent from this device':''}</div></div>${can?`<button class="ghost" style="padding:5px 9px;font-size:12px" onclick="shCancelNotice(${Number(n.id)})">Cancel</button>`:''}</div>`}
 function shNoticesOpen(){const mx=(shSt.notices||[]).reduce((a,n)=>Math.max(a,n.id),0);shLS('khShiftSeen',String(mx));const b=document.getElementById('shBell');if(b)b.innerHTML=shBellHtml();
  const perm=('Notification' in window)?Notification.permission:'unsupported';
- const pb=perm==='granted'?'<span class="tiny muted">🔔 Notifications are on for this device</span>':perm==='denied'?'<span class="tiny muted">Notifications are blocked: allow them for this site in the browser settings</span>':perm==='unsupported'?'<span class="tiny muted">iPhone: Share → Add to Home Screen, then open the page from there to turn on notifications</span>':'<button class="secondary" onclick="shEnableNotif()">🔔 Turn on notifications on this device</button>';
+ const pb=perm==='granted'&&shSt.pushOn?'<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"><span class="tiny" style="flex:1;min-width:180px">🔔 On for this device, even when the page is closed<span id="shPushCount" class="tiny muted"></span></span><button class="ghost" style="padding:5px 10px;font-size:12px" onclick="shPushTest()">Send a test</button><button class="ghost" style="padding:5px 10px;font-size:12px" onclick="shPushOff()">Turn off</button></div>':perm==='granted'&&shPushSupported()?'<button class="secondary" onclick="shEnableNotif()">🔔 Turn on notifications when the page is closed</button>':perm==='granted'?'<span class="tiny muted">🔔 On while the page is open. iPhone: Share → Add to Home Screen, then open it from there to get them when it is closed</span>':perm==='denied'?'<span class="tiny muted">Notifications are blocked: allow them for this site in the browser settings</span>':perm==='unsupported'?'<span class="tiny muted">iPhone: Share → Add to Home Screen, then open the page from there to turn on notifications</span>':'<button class="secondary" onclick="shEnableNotif()">🔔 Turn on notifications on this device</button>';
+ if(shSt.pushOn)runApi('apiPushCount',token).then(c=>{const e=document.getElementById('shPushCount');if(e&&c)e.textContent=' · '+c+' device'+(c==1?'':'s')+' receive them'}).catch(()=>{});
  shModal(`<h2 style="margin:0 0 6px">Notices</h2><div style="margin:0 0 10px">${pb}</div>${(shSt.notices||[]).length?shSt.notices.map(shNoticeRow).join(''):'<p class="muted">No notices in the last 7 days.</p>'}<p class="tiny muted" style="margin-top:12px">To send one: tap your name (or open Person and pick it), then “Not coming” or “Send update”.</p>`)}
 async function shCancelNotice(id){try{await runApi('apiShiftNoticeCancel',token,id,shDev());toast('Notice cancelled');await shPoll();shNoticesOpen();if(shSt.view!=='month')shRender()}catch(e){toast(e.message||String(e))}}
 function shMeHtml(){const p=shSt.person,t=shCairoNow().date,mine=(shSt.notices||[]).filter(n=>n.person===p&&!n.cancelled&&n.day>=t).sort((a,b)=>a.day<b.day?-1:1);
