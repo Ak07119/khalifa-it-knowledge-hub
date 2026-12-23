@@ -36,7 +36,7 @@
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js"></script>
-<script src="api.js?v=a8e2f4d7"></script>
+<script src="api.js?v=e00af36c"></script>
 </head><body>
 <div id="loginView"><header class="topbrand"><div class="logo"><img class="brandLogo" alt="Logo" src="inv-logo.png"></div><div><div class="brandname">IT Shift Schedule</div><div class="brandtag">IT Support team</div></div></header>
 <div class="loginbox"><div class="panel"><div class="logo" style="margin:auto"><img class="brandLogo" alt="Logo" src="inv-logo.png"></div><h2>IT Shift Schedule</h2>
@@ -221,19 +221,19 @@ function shNoticeBanner(d){const l=(shSt.notices||[]).filter(n=>!n.cancelled&&n.
 function shOsNotify(title,body,tag){try{if(!('Notification' in window)||Notification.permission!=='granted')return;const o={body,icon:'icons/icon-192.png',badge:'icons/icon-192.png',tag:tag||('shift-'+title)};const plain=()=>{try{new Notification(title,o)}catch(e){}};if(navigator.serviceWorker&&navigator.serviceWorker.getRegistration)navigator.serviceWorker.getRegistration().then(r=>{if(r&&r.showNotification)r.showNotification(title,o);else plain()}).catch(plain);else plain()}catch(e){}}
 function shU8(s){const t=String(s).replace(/-/g,'+').replace(/_/g,'/');const b=atob(t+'='.repeat((4-t.length%4)%4));const o=new Uint8Array(b.length);for(let i=0;i<b.length;i++)o[i]=b.charCodeAt(i);return o}
 function shPushSupported(){return 'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window}
-async function shPushEnsure(loud){try{if(!shPushSupported()||Notification.permission!=='granted')return false;
+async function shPushEnsure(loud,scope){scope=scope==='admin'?'admin':'shift';try{if(!shPushSupported()||Notification.permission!=='granted')return false;
  const reg=await navigator.serviceWorker.register('sw.js');await navigator.serviceWorker.ready;
  const key=shSt.pushKey||(shSt.pushKey=await runApi('apiPushKey'));if(!key)return false;
  let sub=await reg.pushManager.getSubscription();
  if(sub){let cur='';try{const k=sub.options&&sub.options.applicationServerKey;if(k)cur=btoa(String.fromCharCode.apply(null,Array.from(new Uint8Array(k)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}catch(e){}if(cur&&cur!==key){await sub.unsubscribe();sub=null}}
  if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:shU8(key)});
- const j=sub.toJSON();await runApi('apiPushSubscribe',token,{endpoint:j.endpoint,p256dh:j.keys&&j.keys.p256dh,auth:j.keys&&j.keys.auth},shDev(),navigator.userAgent);
- shSt.pushOn=true;return true}catch(e){shSt.pushOn=false;if(loud)toast('Background notifications could not be turned on: '+(e.message||e));return false}}
+ const j=sub.toJSON();await runApi('apiPushSubscribe',token,{endpoint:j.endpoint,p256dh:j.keys&&j.keys.p256dh,auth:j.keys&&j.keys.auth},shDev(),navigator.userAgent,scope);
+ if(scope==='admin')window.hubPushActive=true;else shSt.pushOn=true;return true}catch(e){if(scope==='admin')window.hubPushActive=false;else shSt.pushOn=false;if(loud)toast('Background notifications could not be turned on: '+(e.message||e));return false}}
 async function shEnableNotif(){if(!('Notification' in window))return toast('This browser has no notifications. On iPhone: Share → Add to Home Screen, then open it from there.');const p=await Notification.requestPermission();
  if(p!=='granted'){toast('Notifications are blocked: allow them for this site in the browser settings');return shNoticesOpen()}
  const ok=await shPushEnsure(true);toast(ok?'Notifications are on for this device, even when the page is closed ✓':'Notifications are on while the page is open');shNoticesOpen()}
 async function shPushTest(){try{await runApi('apiPushTest',token,shDev());toast('Test sent: it should arrive in a few seconds')}catch(e){toast(e.message||String(e))}}
-async function shPushOff(){try{const reg=await navigator.serviceWorker.getRegistration();const sub=reg&&await reg.pushManager.getSubscription();if(sub){await runApi('apiPushUnsubscribe',token,sub.endpoint);await sub.unsubscribe()}shSt.pushOn=false;toast('Notifications are off for this device')}catch(e){toast(e.message||String(e))}shNoticesOpen()}
+async function shPushOff(){try{const reg=await navigator.serviceWorker.getRegistration();const sub=reg&&await reg.pushManager.getSubscription();if(sub){const gone=await runApi('apiPushUnsubscribe',token,sub.endpoint,'shift');if(gone)await sub.unsubscribe()}shSt.pushOn=false;toast('Notifications are off for this device')}catch(e){toast(e.message||String(e))}shNoticesOpen()}
 async function shPoll(first){try{const list=await runApi('apiShiftNotices',token);shSt.notices=list||[];const me=shDev(),mx=shSt.notices.reduce((a,n)=>Math.max(a,n.id),0);let last=+(shLS('khShiftNotified')||0);
  if(first&&!shLS('khShiftNotified')){shLS('khShiftNotified',String(mx));last=mx}
  const fresh=shSt.notices.filter(n=>n.id>last&&!n.cancelled&&n.deviceId!==me).sort((a,b)=>a.id-b.id);

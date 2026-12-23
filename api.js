@@ -1287,22 +1287,27 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     const r = await invokeFn('shift-push', { action: 'key' });
     return (r && r.key) || '';
   }
-  async function apiPushSubscribe(token, sub, device, ua) {
-    await need(SHIFT_ROLES);
+  async function apiPushSubscribe(token, sub, device, ua, scope) {
+    await need(scope === 'admin' ? ['ADMIN'] : SHIFT_ROLES);
     return q(sb.rpc('kh_push_subscribe', { p_endpoint: String(sub.endpoint || ''), p_p256dh: String(sub.p256dh || ''), p_auth: String(sub.auth || ''),
-      p_device: String(device || ''), p_ua: String(ua || '').slice(0, 200) }));
+      p_device: String(device || ''), p_ua: String(ua || '').slice(0, 200), p_scope: scope === 'admin' ? 'admin' : 'shift' }));
   }
-  async function apiPushUnsubscribe(token, endpoint) {
+  // returns true when this device follows nothing any more (the browser subscription can be dropped)
+  async function apiPushUnsubscribe(token, endpoint, scope) {
     await need(SHIFT_ROLES);
-    return q(sb.rpc('kh_push_unsubscribe', { p_endpoint: String(endpoint || '') }));
+    return q(sb.rpc('kh_push_unsubscribe', { p_endpoint: String(endpoint || ''), p_scope: scope === 'admin' ? 'admin' : 'shift' }));
+  }
+  async function apiPushAdminPrefs(token, kinds) {
+    await need(['ADMIN']);
+    return q(sb.rpc('kh_push_admin_prefs', { p_kinds: Array.isArray(kinds) ? kinds : null }));
   }
   async function apiPushCount() {
     await need(SHIFT_ROLES);
     return q(sb.rpc('kh_push_count'));
   }
-  async function apiPushTest(token, device) {
+  async function apiPushTest(token, device, hub) {
     await need(SHIFT_ROLES);
-    return invokeFn('shift-push', { action: 'test', deviceId: String(device || '') });
+    return invokeFn('shift-push', { action: 'test', deviceId: String(device || ''), hub: !!hub });
   }
 
   // ---------------------------------------------------------------- dispatcher
@@ -1313,7 +1318,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiSoftwareSuggest, apiSoftwareSummary, apiSoftwareSummaryFor, apiSoftwareSuggestFor, apiSoftwareList, apiExportSoftwareList, apiHeartbeat, apiLiveUsers, apiLiveUserActions, apiKillSession, apiKillUserSessions, apiBackupState, apiBackupSave, apiBackupRequest, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
     apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto, apiCreatorCard,
     apiPreviewManualImport, apiRunManualImport, apiContinueManualImport, apiGetActiveManualImport,
-    apiSaveLogo, apiGetLogo, apiGetBitLocker, apiShiftMonths, apiShiftSchedule, apiImportShift, apiShiftNotices, apiShiftNoticeSend, apiShiftNoticeCancel, apiPushKey, apiPushSubscribe, apiPushUnsubscribe, apiPushCount, apiPushTest
+    apiSaveLogo, apiGetLogo, apiGetBitLocker, apiShiftMonths, apiShiftSchedule, apiImportShift, apiShiftNotices, apiShiftNoticeSend, apiShiftNoticeCancel, apiPushKey, apiPushSubscribe, apiPushUnsubscribe, apiPushCount, apiPushTest, apiPushAdminPrefs
   };
 
   // Timestamps come back from Postgres as UTC ISO strings; show them like the old
