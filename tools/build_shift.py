@@ -50,6 +50,6 @@ function showCreator(){const c=creatorData,m=document.getElementById('creatorMod
 function closeCreator(){const m=document.getElementById('creatorModal');if(m){m.classList.add('hidden');m.innerHTML=''}}
 function logoutNow(){clearInterval(window.shTimer);runApi('apiLogout').finally(()=>{profile=null;document.getElementById('main').innerHTML='';shSt.recs={};shSt.notices=[];shModalClose();creatorData=null;closeCreator();document.body.classList.remove('isAdmin');const cb=document.getElementById('creatorBtn');if(cb){cb.innerHTML='';cb.classList.add('hidden')}document.getElementById('loginPassword').value='';show('loginView')})}
 (async()=>{try{const r=await runApi('apiResume');if(!r||!r.profile||!SH_OK.includes(r.profile.role)||r.profile.mustChangePassword)return;await shEnter(r.profile)}catch(e){}})();
-</script><script>if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}))</script></body></html>'''
+</script><script>if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('shifts-sw.js',{scope:'./shifts.html'}).catch(()=>{}))</script></body></html>'''
 open('shifts.html','w').write(html)
 print('shifts.html',len(html))

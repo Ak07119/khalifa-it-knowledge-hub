@@ -67,14 +67,14 @@ Deno.serve(async (req: Request) => {
     }
 
     // build the message
-    let msg: { title: string; body: string; tag: string; url: string } | null = null;
+    let msg: { title: string; body: string; tag: string; url: string; icon?: string } | null = null;
     let excludeDevice = "", onlyDevice = "", audience: "shift" | "admin" | "any" = "shift", hubKind = "";
     if (body.action === "test") {
       onlyDevice = String(body.deviceId || "");
       if (!onlyDevice) return json({ error: "Missing device." }, 400);
-      audience = "any";
+      audience = body.hub ? "admin" : "shift";
       msg = body.hub
-        ? { title: "🔔 Test notification", body: "Hub notifications work on this device.", tag: "hub-test", url: "./index.html" }
+        ? { title: "🔔 Test notification", body: "Hub notifications work on this device.", tag: "hub-test", url: "./index.html", icon: "icons/icon-192.png" }
         : { title: "🔔 Test notification", body: "Shift notifications work on this device.", tag: "shift-test", url: "./shifts.html" };
     } else if (body.noticeId) {
       const { data: n } = await admin.from("shift_notices").select("*").eq("id", Number(body.noticeId)).maybeSingle();
@@ -103,11 +103,16 @@ Deno.serve(async (req: Request) => {
       }
     } else if (body.notificationId) {
       // a Hub notification for the admin's phones (security alerts, errors, backups, shift notices…)
-      const { data: h } = await admin.from("notifications").select("id,kind,title,body").eq("id", Number(body.notificationId)).maybeSingle();
+      const { data: h } = await admin.from("notifications").select("id,kind,title,body,data").eq("id", Number(body.notificationId)).maybeSingle();
       if (!h) return json({ error: "Notification not found." }, 404);
       audience = "admin"; hubKind = String(h.kind || "");
+      if (hubKind === "SHIFT" && h.data?.noticeId) {
+        // the phone that sent a shift notice does not need it back
+        const { data: sn } = await admin.from("shift_notices").select("deviceId").eq("id", Number(h.data.noticeId)).maybeSingle();
+        excludeDevice = String(sn?.deviceId || "");
+      }
       const icon = ({ ERROR: "⚠️", ACTIVITY_ALERT: "🛡️", BACKUP: "💾", BACKUP_STALE: "💾", SHIFT: "🗓️", IMPORT: "📥" } as Record<string, string>)[hubKind] || "🔔";
-      msg = { title: `${icon} ${String(h.title || "Khalifa Hub")}`.slice(0, 120), body: String(h.body || "").split("\n").slice(0, 3).join(" · ").slice(0, 220), tag: "hub-n-" + h.id, url: "./index.html" };
+      msg = { title: `${icon} ${String(h.title || "Khalifa Hub")}`.slice(0, 120), body: String(h.body || "").split("\n").slice(0, 3).join(" · ").slice(0, 220), tag: "hub-n-" + h.id, url: "./index.html", icon: "icons/icon-192.png" };
     } else if (body.scheduleMonth) {
       const m = String(body.scheduleMonth).slice(0, 7);
       msg = { title: `🗓️ ${monthLabel(m)} schedule ${body.updated ? "was updated" : "is ready"}`, body: "Open the IT Shift Schedule to see your shifts.", tag: "shift-m-" + m, url: "./shifts.html" };
@@ -118,11 +123,12 @@ Deno.serve(async (req: Request) => {
     if (onlyDevice) q = q.eq("deviceId", onlyDevice);
     const { data: subs, error } = await q.limit(1000);
     if (error) throw new Error(error.message);
+    // a phone can follow the shift page and the Hub with two subscriptions (one per app): never notify it twice
+    const shiftDevices = new Set((subs || []).filter((s: any) => s.wantShift !== false && s.deviceId).map((s: any) => s.deviceId));
     const targets = (subs || []).filter((s: any) => {
       if (excludeDevice && s.deviceId === excludeDevice) return false;
       if (audience === "shift") return s.wantShift !== false;
-      // a shift notice already reaches devices that follow the shift page: do not send it twice
-      if (audience === "admin") return !!s.wantAdmin && !(hubKind === "SHIFT" && s.wantShift !== false);
+      if (audience === "admin") return !!s.wantAdmin && !(hubKind === "SHIFT" && (s.wantShift !== false || (s.deviceId && shiftDevices.has(s.deviceId))));
       return true;
     });
     if (onlyDevice && !targets.length) return json({ error: "This device is not registered for notifications yet." }, 400);
