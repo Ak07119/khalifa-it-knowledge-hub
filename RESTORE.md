@@ -61,6 +61,7 @@
    supabase functions deploy admin-users  --project-ref $NEW_REF
    supabase functions deploy gmail-intake --project-ref $NEW_REF --no-verify-jwt
    supabase functions deploy shift-push   --project-ref $NEW_REF --no-verify-jwt
+   supabase functions deploy archive-cleanup --project-ref $NEW_REF --no-verify-jwt
    ```
    وبعدين ادخل الأسرار بإيدك في Supabase > Edge Functions > Secrets: `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `CRON_SECRET`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`.
    - لو مفاتيح الـ VAPID القديمة معاك: الإشعارات هترجع تشتغل على كل الأجهزة لوحدها.

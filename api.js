@@ -977,6 +977,10 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     await need(['ADMIN']);
     return q(sb.rpc('kh_backup_save_settings', { p_mode: s.mode, p_time: s.time, p_weekday: Number(s.weekday), p_storage: s.storage, p_keep: Number(s.keepDays) }));
   }
+  async function apiArchiveKeepSave(token, days) {
+    await need(['ADMIN']);
+    return q(sb.rpc('kh_archive_keep_save', { p_days: Number(days) }));
+  }
   async function apiBackupRequest() {
     await need(['ADMIN']);
     return q(sb.rpc('kh_backup_request'));
@@ -1315,7 +1319,7 @@ window.khMergeDisks=function(list){/* one physical disk can arrive twice: PDQ di
     apiLogin, apiResume, apiLogout, apiChangePassword, apiPublicHome, apiBootstrap, apiPublicListContent, apiListContent,
     apiCreateContent, apiUpdateContent, apiDeleteContent, apiSetContentVisibility, apiGetFile, apiListDevices, apiSearchDevices, apiExportDevices, apiExportClientForm, apiDeviceCounts, apiDeviceFacets, apiAccountFreshness, apiSetDeviceStatus, apiUsage, apiCreatorCard, apiItActivity, apiRoleActivity, apiNoSerialList, apiAdStaleSummary, apiAdHistory, apiAdHistoryExport, apiAdStaleList, apiAdStaleExport,
     apiGetDevice, apiAdminUsers, apiAdminAddUser, apiAdminSetUserActive, apiAdminUpdateUser, apiAdminDeleteUser, apiAdminRules, apiAdminHistory,
-    apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiSoftwareSuggest, apiSoftwareSummary, apiSoftwareSummaryFor, apiSoftwareSuggestFor, apiSoftwareList, apiExportSoftwareList, apiHeartbeat, apiLiveUsers, apiLiveUserActions, apiKillSession, apiKillUserSessions, apiBackupState, apiBackupSave, apiBackupRequest, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
+    apiAdminAudit, apiAddRule, apiToggleRule, apiUpdateRule, apiDeleteRule, apiRunEmailScan, apiScanState, apiSaveScanSettings, apiSoftwareSuggest, apiSoftwareSummary, apiSoftwareSummaryFor, apiSoftwareSuggestFor, apiSoftwareList, apiExportSoftwareList, apiHeartbeat, apiLiveUsers, apiLiveUserActions, apiKillSession, apiKillUserSessions, apiBackupState, apiBackupSave, apiArchiveKeepSave, apiBackupRequest, apiNotifications, apiMarkNotificationsRead, apiSaveProfile,
     apiSaveBranding, apiGetSettings, apiAdminStats, apiUploadProfilePhoto, apiGetProfilePhoto, apiCreatorCard,
     apiPreviewManualImport, apiRunManualImport, apiContinueManualImport, apiGetActiveManualImport,
     apiSaveLogo, apiGetLogo, apiGetBitLocker, apiShiftMonths, apiShiftSchedule, apiImportShift, apiShiftNotices, apiShiftNoticeSend, apiShiftNoticeCancel, apiPushKey, apiPushSubscribe, apiPushUnsubscribe, apiPushCount, apiPushTest, apiPushAdminPrefs
